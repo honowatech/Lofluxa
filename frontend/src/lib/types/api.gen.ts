@@ -1849,6 +1849,10 @@ export interface components {
       /** Deltas */
       deltas: components["schemas"]["MetricDeltaOut"][];
       verdict: components["schemas"]["VerdictOut"];
+      /** Warnings */
+      warnings: components["schemas"]["ComparisonWarningOut"][];
+      /** Equal Resources */
+      equal_resources: boolean;
       /** Routes A */
       routes_a: components["schemas"]["TripRouteOut"][];
       /** Routes B */
@@ -1857,6 +1861,34 @@ export interface components {
       unserved_a: components["schemas"]["ComparedUnservedOut"][];
       /** Unserved B */
       unserved_b: components["schemas"]["ComparedUnservedOut"][];
+    };
+    /** ComparisonResourceOut */
+    ComparisonResourceOut: {
+      /** Kind */
+      kind: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Label */
+      label: string;
+      /** Reason */
+      reason: string;
+      /** Since */
+      since: string | null;
+    };
+    /**
+     * ComparisonWarningOut
+     * @description Réserve à afficher avec le verdict.
+     */
+    ComparisonWarningOut: {
+      /** Code */
+      code: string;
+      /** Message */
+      message: string;
+      /** Resources */
+      resources: components["schemas"]["ComparisonResourceOut"][];
     };
     /** CompartmentCreate */
     CompartmentCreate: {
@@ -1921,6 +1953,8 @@ export interface components {
       code: string;
       /** Message */
       message: string;
+      /** Plan Id */
+      plan_id: string | null;
       /** Trip Id */
       trip_id: string | null;
       /** Trip Seq */
@@ -1937,6 +1971,15 @@ export interface components {
     };
     /** DashboardDelayOut */
     DashboardDelayOut: {
+      /**
+       * Plan Id
+       * Format: uuid
+       */
+      plan_id: string;
+      /** Plan Version */
+      plan_version: number;
+      /** Plan Label */
+      plan_label: string;
       /**
        * Trip Id
        * Format: uuid
@@ -1973,8 +2016,12 @@ export interface components {
       day: string;
       /** Generated At */
       generated_at: string;
-      plan: components["schemas"]["ComparedPlanOut"] | null;
+      plan: components["schemas"]["DashboardPlanOut"] | null;
+      /** Plans */
+      plans: components["schemas"]["DashboardPlanOut"][];
       pending_draft: components["schemas"]["PendingDraftOut"] | null;
+      /** Pending Drafts */
+      pending_drafts: components["schemas"]["PendingDraftOut"][];
       summary: components["schemas"]["DashboardSummaryOut"];
       /** Trips */
       trips: components["schemas"]["DashboardTripOut"][];
@@ -1983,8 +2030,62 @@ export interface components {
       /** Alerts */
       alerts: components["schemas"]["DashboardAlertOut"][];
     };
+    /**
+     * DashboardPlanOut
+     * @description Un plan suivi par le terrain ce jour-là, avec son avancement propre.
+     */
+    DashboardPlanOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      kind: components["schemas"]["PlanKind"];
+      status: components["schemas"]["PlanStatus"];
+      /** Version */
+      version: number;
+      /** Label */
+      label: string | null;
+      /** Title */
+      title: string;
+      /** Approximate */
+      approximate: boolean;
+      /** Parent Plan Id */
+      parent_plan_id: string | null;
+      /** Engine Version */
+      engine_version: string | null;
+      /** Computed At */
+      computed_at: string | null;
+      /** Trips Total */
+      trips_total: number;
+      /** Stops Total */
+      stops_total: number;
+      /** Stops Delivered */
+      stops_delivered: number;
+      /** Stops Skipped */
+      stops_skipped: number;
+      /** Stops Pending */
+      stops_pending: number;
+      /** Volume Planned L */
+      volume_planned_l: number;
+      /** Volume Delivered L */
+      volume_delivered_l: number;
+      /** Volume Skipped L */
+      volume_skipped_l: number;
+      /** Alerts Blocking */
+      alerts_blocking: number;
+      /** Alerts Total */
+      alerts_total: number;
+    };
     /** DashboardSummaryOut */
     DashboardSummaryOut: {
+      /** Plans Total */
+      plans_total: number;
       /** Trips Total */
       trips_total: number;
       /** Trips By Status */
@@ -2003,6 +2104,10 @@ export interface components {
       volume_planned_l: number;
       /** Volume Delivered L */
       volume_delivered_l: number;
+      /** Volume Skipped L */
+      volume_skipped_l: number;
+      /** Volume Replanned L */
+      volume_replanned_l: number;
       /** Trips Late */
       trips_late: number;
       /** Max Delay S */
@@ -2014,6 +2119,15 @@ export interface components {
     };
     /** DashboardTripOut */
     DashboardTripOut: {
+      /**
+       * Plan Id
+       * Format: uuid
+       */
+      plan_id: string;
+      /** Plan Version */
+      plan_version: number;
+      /** Plan Label */
+      plan_label: string;
       /**
        * Trip Id
        * Format: uuid
@@ -2040,6 +2154,8 @@ export interface components {
       volume_planned_l: number;
       /** Volume Delivered L */
       volume_delivered_l: number;
+      /** Volume Skipped L */
+      volume_skipped_l: number;
       /** Planned Depart At */
       planned_depart_at: string | null;
       /** Planned Return At */
@@ -3677,6 +3793,13 @@ export interface components {
       plan_id: string;
       /** Version */
       version: number;
+      /**
+       * Published Plan Id
+       * Format: uuid
+       */
+      published_plan_id: string;
+      /** Published Version */
+      published_version: number;
       /** Created At */
       created_at: string;
       /** Created By Name */
@@ -3854,6 +3977,18 @@ export interface components {
       parent_plan_id?: string | null;
       /** Label */
       label?: string | null;
+      /**
+       * Display Label
+       * @description Libellé à afficher dans un sélecteur : « Plan du jour — version 2 », « Journée de référence », « Rejeu du 12/01 »…
+       * @default
+       */
+      display_label: string;
+      /**
+       * Is Current
+       * @description Version en vigueur de sa lignée : la publiée, à défaut le brouillon le plus récent.
+       * @default false
+       */
+      is_current: boolean;
       /** Approximate */
       approximate: boolean;
       /** Engine Version */
@@ -3968,6 +4103,18 @@ export interface components {
       parent_plan_id?: string | null;
       /** Label */
       label?: string | null;
+      /**
+       * Display Label
+       * @description Libellé à afficher dans un sélecteur : « Plan du jour — version 2 », « Journée de référence », « Rejeu du 12/01 »…
+       * @default
+       */
+      display_label: string;
+      /**
+       * Is Current
+       * @description Version en vigueur de sa lignée : la publiée, à défaut le brouillon le plus récent.
+       * @default false
+       */
+      is_current: boolean;
       /** Approximate */
       approximate: boolean;
       /** Engine Version */

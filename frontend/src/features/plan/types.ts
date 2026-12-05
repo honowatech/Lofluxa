@@ -3,16 +3,9 @@ import type { components } from "@/lib/types/api.gen";
 
 type Schemas = components["schemas"];
 
-export type Plan = Schemas["PlanOut"] & { display_label?: string | null; is_current?: boolean | null };
-/**
- * Résumé d'un plan (`GET /plans`). `display_label` (libellé prêt à afficher) et `is_current` (plan en vigueur)
- * sont ajoutés par le lot L5 : l'écran les utilise s'ils sont présents et se replie sinon sur
- * `kind` / `status` / `version` / `label`.
- */
-export type PlanSummary = Schemas["PlanSummaryOut"] & {
-  display_label?: string | null;
-  is_current?: boolean | null;
-};
+export type Plan = Schemas["PlanOut"];
+/** Résumé d'un plan (`GET /plans`), avec `display_label` (libellé prêt à afficher) et `is_current` (plan en vigueur). */
+export type PlanSummary = Schemas["PlanSummaryOut"];
 export type Trip = Schemas["TripOut"];
 export type Stop = Trip["stops"][number];
 export type Delivery = Schemas["DeliveryOut"];

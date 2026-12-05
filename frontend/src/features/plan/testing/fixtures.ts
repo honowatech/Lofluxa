@@ -184,7 +184,7 @@ export function makePlan(overrides: Partial<Plan> = {}): Plan {
       [load("3", 1, "GASOIL", 5880, 6000)],
     ),
   ];
-  return {
+  const plan: Omit<Plan, "is_current"> = {
     id: "plan-1",
     day: DAY,
     kind: "computed",
@@ -193,6 +193,7 @@ export function makePlan(overrides: Partial<Plan> = {}): Plan {
     root_plan_id: "plan-1",
     parent_plan_id: null,
     label: null,
+    display_label: "",
     approximate: true,
     engine_version: "1.0.0",
     computed_at: at("04:42"),
@@ -230,6 +231,8 @@ export function makePlan(overrides: Partial<Plan> = {}): Plan {
     violations: [],
     ...overrides,
   };
+  // Plan en vigueur : comme le serveur, la version publiée (un test fournit `is_current` pour un autre cas).
+  return { ...plan, is_current: overrides.is_current ?? plan.status === "published" };
 }
 
 export function unserved(
@@ -294,6 +297,7 @@ export function asNewVersion(plan: Plan, id = "plan-2"): Plan {
     ...plan,
     id,
     status: "draft",
+    is_current: false,
     version: plan.version + 1,
     root_plan_id: plan.root_plan_id ?? plan.id,
     parent_plan_id: plan.id,

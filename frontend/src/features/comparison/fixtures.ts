@@ -289,6 +289,8 @@ function build(
       },
     ],
     unserved_b: [],
+    warnings: [],
+    equal_resources: true,
     ...extra,
   };
 }
@@ -373,12 +375,34 @@ export const NO_TRIPS = build(
   },
 );
 
+/** Plan principal suivi par le tableau de bord (version 3 publiée). */
+const MAIN_PLAN: Dashboard["plans"][number] = {
+  ...summary(PLANS[1], "Plan du jour"),
+  version: 3,
+  trips_total: 3,
+  stops_total: 7,
+  stops_delivered: 4,
+  stops_skipped: 1,
+  stops_pending: 2,
+  volume_planned_l: 70000,
+  volume_delivered_l: 40000,
+  volume_skipped_l: 0,
+  alerts_blocking: 1,
+  alerts_total: 2,
+};
+
+/** Rattachement d'une tournée ou d'un retard au plan principal. */
+const ON_MAIN_PLAN = { plan_id: MAIN_PLAN.id, plan_version: 3, plan_label: MAIN_PLAN.title };
+
 export const DASHBOARD: Dashboard = {
   day: DAY,
   generated_at: "2027-01-12T09:05:00Z",
   pending_draft: null,
-  plan: { ...summary(PLANS[1], "Plan du jour"), version: 3 },
+  pending_drafts: [],
+  plan: MAIN_PLAN,
+  plans: [MAIN_PLAN],
   summary: {
+    plans_total: 1,
     trips_total: 3,
     trips_by_status: { planned: 1, at_depot: 0, loaded: 0, in_progress: 1, completed: 1 },
     stops_total: 7,
@@ -387,6 +411,8 @@ export const DASHBOARD: Dashboard = {
     stops_pending: 2,
     volume_planned_l: 70000,
     volume_delivered_l: 40000,
+    volume_skipped_l: 0,
+    volume_replanned_l: 0,
     trips_late: 1,
     max_delay_s: 1500,
     alerts_blocking: 1,
@@ -394,6 +420,7 @@ export const DASHBOARD: Dashboard = {
   },
   trips: [
     {
+      ...ON_MAIN_PLAN,
       trip_id: "t1",
       seq: 1,
       truck_plate: "LT 201 DA",
@@ -406,6 +433,7 @@ export const DASHBOARD: Dashboard = {
       stops_pending: 1,
       volume_planned_l: 30000,
       volume_delivered_l: 20000,
+      volume_skipped_l: 0,
       planned_depart_at: "2027-01-12T05:15:00Z",
       planned_return_at: "2027-01-12T09:40:00Z",
       actual_depart_at: "2027-01-12T05:35:00Z",
@@ -417,6 +445,7 @@ export const DASHBOARD: Dashboard = {
       next_estimated_arrival_at: "2027-01-12T09:25:00Z",
     },
     {
+      ...ON_MAIN_PLAN,
       trip_id: "t2",
       seq: 2,
       truck_plate: "LT 305 DB",
@@ -429,6 +458,7 @@ export const DASHBOARD: Dashboard = {
       stops_pending: 0,
       volume_planned_l: 20000,
       volume_delivered_l: 20000,
+      volume_skipped_l: 0,
       planned_depart_at: "2027-01-12T05:15:00Z",
       planned_return_at: "2027-01-12T07:40:00Z",
       actual_depart_at: "2027-01-12T05:15:00Z",
@@ -442,6 +472,7 @@ export const DASHBOARD: Dashboard = {
   ],
   delays: [
     {
+      ...ON_MAIN_PLAN,
       trip_id: "t1",
       trip_seq: 1,
       truck_plate: "LT 201 DA",
@@ -460,6 +491,7 @@ export const DASHBOARD: Dashboard = {
       severity: "blocking",
       code: "truck_breakdown",
       message: "Panne du camion LT 306 DB sur la tournée 3.",
+      plan_id: MAIN_PLAN.id,
       trip_id: "t3",
       trip_seq: 3,
       event_id: "e1",
@@ -472,6 +504,7 @@ export const DASHBOARD: Dashboard = {
       severity: "warning",
       code: "RM-08",
       message: "Dépôt SCDP-DLA : stock non renseigné pour SUPER.",
+      plan_id: MAIN_PLAN.id,
       trip_id: null,
       trip_seq: null,
       event_id: null,
@@ -486,8 +519,11 @@ export const DASHBOARD_NO_PLAN: Dashboard = {
   day: DAY,
   generated_at: "2027-01-12T09:05:00Z",
   pending_draft: null,
+  pending_drafts: [],
   plan: null,
+  plans: [],
   summary: {
+    plans_total: 0,
     trips_total: 0,
     trips_by_status: {},
     stops_total: 0,
@@ -496,6 +532,8 @@ export const DASHBOARD_NO_PLAN: Dashboard = {
     stops_pending: 0,
     volume_planned_l: 0,
     volume_delivered_l: 0,
+    volume_skipped_l: 0,
+    volume_replanned_l: 0,
     trips_late: 0,
     max_delay_s: 0,
     alerts_blocking: 0,

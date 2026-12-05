@@ -160,6 +160,7 @@ describe("Journée — événements et liens", () => {
       severity: "warning",
       code: "pending_draft",
       message: "La version 3 créée après la panne du camion LT 482 AB n'est pas publiée.",
+      plan_id: "plan-brouillon",
       trip_id: null,
       trip_seq: null,
       event_id: null,

@@ -256,6 +256,8 @@ export function samplePlan(day: IsoDate, refs: SampleRefs = DEFAULT_REFS): PlanO
     root_plan_id: null,
     parent_plan_id: null,
     label: null,
+    display_label: "Plan du jour — version 1",
+    is_current: true,
     approximate: false,
     blocking_count: 0,
     warning_count: 1,

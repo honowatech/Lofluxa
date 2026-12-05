@@ -86,7 +86,7 @@ function PlanSelector({
   if (plans.length <= 1) {
     return (
       <span className="text-sm font-medium">
-        {plan.display_label ?? t.selector.single(natureOf(plan), plan.version)}
+        {plan.display_label || t.selector.single(natureOf(plan), plan.version)}
       </span>
     );
   }

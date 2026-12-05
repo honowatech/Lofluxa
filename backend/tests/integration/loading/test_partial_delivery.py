@@ -164,14 +164,6 @@ async def test_tolerance_de_livraison_lue_dans_les_parametres(client, db, auth_h
     assert order.status == OrderStatus.DELIVERED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="L5 — app/planning/mapping.py::planned_elsewhere calcule le reliquat sur le volume PLANIFIÉ "
-    "des arrêts livrés (`planned_l`), pas sur le volume réellement livré (`actual_l`) : une commande "
-    "planifiée en entier mais livrée en dessous du seuil repasse `confirmed` (lot L6) sans que son "
-    "reliquat réel soit repris par un nouveau calcul. Correction attendue côté service de plans : "
-    "pour un arrêt `delivered`, compter coalesce(actual_l, planned_l).",
-)
 async def test_reliquat_d_une_commande_sous_livree_repris_par_le_service_de_plans(
     client, db, auth_headers, scenario
 ):

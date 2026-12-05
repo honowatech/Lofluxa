@@ -365,6 +365,8 @@ describe("cloche : version du plan restée en brouillon", () => {
         pending_draft: {
           plan_id: PLAN_ID,
           version: 2,
+          published_plan_id: "plan-publie",
+          published_version: 1,
           created_at: "2027-01-12T09:00:00Z",
           created_by_name: null,
           blocking_count: 0,
