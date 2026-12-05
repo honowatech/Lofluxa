@@ -255,11 +255,11 @@ describe("Plan de tournées — lecture", () => {
     expect(tripList().querySelector("[data-selected]")).toBeNull();
   });
 
-  it("libellé et plan en vigueur fournis par le serveur (display_label, is_current) : utilisés tels quels", async () => {
+  it("libellé et plan en vigueur fournis par le serveur (display_label, is_current) : libellé suivi du statut", async () => {
     loginAs("dispatcher");
     const main = {
       ...makePlan({ status: "published", publishable: false }),
-      display_label: "Plan du jour — version 3 publiée",
+      display_label: "Plan n° 1 du jour — version 3",
       is_current: false,
     };
     const other = {
@@ -270,7 +270,7 @@ describe("Plan de tournées — lecture", () => {
         publishable: false,
         created_at: `${DAY}T08:00:00Z`,
       }),
-      display_label: "Plan complémentaire — version 1 publiée",
+      display_label: "Plan n° 2 du jour — version 1",
       is_current: true,
     };
     other.metrics = { ...other.metrics, trips_count: 1 } as typeof other.metrics;
@@ -284,8 +284,8 @@ describe("Plan de tournées — lecture", () => {
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual([
-      "Plan du jour — version 3 publiée · 05:42",
-      "Plan complémentaire — version 1 publiée · 09:00",
+      "Plan n° 1 du jour — version 3 · Publié · 05:42",
+      "Plan n° 2 du jour — version 1 · Publié, en vigueur · 09:00",
     ]);
   });
 

@@ -312,7 +312,7 @@ test("urgente non servie → reporter → publier ; liens d'exécution ; version
   await page.getByRole("button", { name: "Afficher la version en vigueur" }).click();
   await expect(page.getByTestId("screen-plan")).not.toHaveAttribute("data-plan-id", planId as string);
   await expect(page.getByText("Publié", { exact: true })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Plan et version affichés" })).toContainText("Version 2");
+  await expect(page.getByRole("combobox", { name: "Plan et version affichés" })).toContainText(/version 2/i);
 });
 
 test("deux plans publiés le même jour, puis une version restée en brouillon après un événement", async ({
@@ -351,8 +351,8 @@ test("deux plans publiés le même jour, puis une version restée en brouillon a
   const selector = page.getByRole("combobox", { name: "Plan et version affichés" });
   await expect(screen).toHaveAttribute("data-plan-id", planId as string);
   await expect(selector.locator("option")).toHaveText([
-    new RegExp(`^Plan du jour 1 \\(${main.trips.length} tournées\\) · Version 1 · Publié, en vigueur`),
-    new RegExp(`^Plan du jour 2 \\(${second.trips.length} tournées?\\) · Version 1 · Publié, en vigueur`),
+    /^Plan n° 1 du jour — version 1 · Publié, en vigueur/,
+    /^Plan n° 2 du jour — version 1 · Publié, en vigueur/,
   ]);
   await expect(page.getByTestId("plans-in-force")).toContainText("2 plans du jour publiés ce jour");
   await expect(list.locator("[data-trip-card]")).toHaveCount(main.trips.length);

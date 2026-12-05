@@ -33,17 +33,18 @@ export function groupLineages(
 export const natureOf = (plan: Pick<PlanSummary, "kind">): string => t.selector.natures[plan.kind];
 
 /**
- * Libellé d'un plan dans la liste : celui du serveur (`display_label`) s'il est fourni ; sinon sa nature,
- * sa version, son statut et son heure de création. `rank` distingue plusieurs plans de même nature le même
- * jour (plan principal, plan des reliquats) : numéro d'ordre et nombre de tournées.
+ * Libellé d'un plan dans la liste : celui du serveur (`display_label`, qui porte la nature, le rang dans la
+ * journée et la version) suivi du statut et de l'heure de création ; à défaut, nature, version, statut et
+ * heure. `rank` distingue alors plusieurs plans de même nature le même jour (plan principal, plan des
+ * reliquats) : numéro d'ordre et nombre de tournées.
  */
 export function planOptionLabel(plan: PlanSummary, rank?: { index: number } | null): string {
   const time = formatLocalTime(plan.created_at);
-  if (plan.display_label) return `${plan.display_label} · ${time}`;
   const status =
     plan.status === "published" && isInForce(plan)
       ? `${fr.status.plan.published}, ${t.selector.inForce}`
       : fr.status.plan[plan.status];
+  if (plan.display_label) return `${plan.display_label} · ${status} · ${time}`;
   const trips = plan.metrics?.trips_count;
   const nature = rank
     ? t.selector.ranked(
