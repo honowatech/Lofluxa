@@ -31,6 +31,8 @@ from app.planning import checking, editing, engine, mapping, versions
 from app.planning.checking import load_plan, log_event
 from app.planning.domain import Params, PlanningProblem, PlanningResult, TripD, ViolationD
 from app.planning.engine import ProgressCallback
+from app.planning.engine.metrics import compute_metrics
+from app.planning.engine.objective import objective_km
 from app.planning.models import Plan, Stop, StopDelivery, Trip, UnservedOrder
 
 _PARAM_NAMES = {f.name for f in fields(Params)}
@@ -267,10 +269,17 @@ def _drop_foreign(
     result: PlanningResult, problem: PlanningProblem, matrix: Any, foreign: mapping.ForeignTrips
 ) -> None:
     """Retire du résultat du moteur les tournées des autres plans (jamais rattachées au plan courant)
-    et recalcule les violations du point de vue du plan courant."""
+    et recalcule les violations, les métriques et l'objectif du point de vue du plan courant."""
     if not foreign.trips:
         return
     result.trips = [t for t in result.trips if t.ref not in foreign.refs]
+    # Les métriques du moteur portaient aussi sur les tournées des autres plans (distance, tournées
+    # figées, camions mobilisés…) : elles ne décrivent que le plan courant.
+    result.metrics = compute_metrics(problem, result.trips, result.unserved)
+    if result.solver_log and "objective_km" in result.solver_log:
+        orders = {o.id: o for o in problem.orders}
+        unserved = [orders[u.order_id] for u in result.unserved if u.order_id in orders]
+        result.solver_log["objective_km"] = round(objective_km(result.trips, unserved, problem.params), 3)
     # Une tournée du plan ne garde jamais un numéro de la plage réservée aux autres plans.
     used = {t.seq for t in result.trips if t.seq <= mapping.FOREIGN_SEQ_BASE}
     seq = 0
