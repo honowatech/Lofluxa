@@ -293,14 +293,14 @@ class _Model:
                     for v in group:
                         for w in other:
                             solver.Add(routing.ActiveVehicleVar(v) + routing.ActiveVehicleVar(w) <= 1)
-            # RM-11 : cumul journalier du camion (donc de son chauffeur), tournées verrouillées déduites.
+            # RM-11 : cumul journalier du camion (donc de son chauffeur), tournées figées déduites.
             budget = max(0, params.max_service_s - ctx.locked_duration_s(truck_id))
             if len(vehicles) > 1:
                 solver.Add(solver.Sum([work_dim.CumulVar(routing.End(v)) for v in vehicles]) <= budget)
             else:
                 work_dim.CumulVar(routing.End(vehicles[0])).SetMax(budget)
-            # RM-02 / RM-17 : pas de chevauchement avec les tournées verrouillées du camion.
-            for locked in ctx.locked_by_truck.get(truck_id, []):
+            # RM-02 / RM-17 : pas de chevauchement avec les tournées figées du camion ou de son chauffeur.
+            for locked in ctx.busy_trips(truck_id):
                 for v in vehicles:
                     before = time_dim.CumulVar(routing.End(v)) <= int(locked.start_s)
                     after = time_dim.CumulVar(routing.Start(v)) >= int(locked.return_s)

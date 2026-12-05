@@ -28,29 +28,28 @@ def _preferred(
     return assigned, usual
 
 
-def drivable_truck_ids(problem: PlanningProblem, trucks: list[TruckD]) -> set[str]:
-    """Camions pouvant recevoir un chauffeur pour la journée (un chauffeur distinct par camion).
+def expected_drivers(problem: PlanningProblem, trucks: list[TruckD]) -> dict[str, str]:
+    """Chauffeur prévu pour chaque camion pouvant en recevoir un (un chauffeur distinct par camion).
 
-    Évite au solveur de bâtir des tournées sur des camions que personne ne pourra conduire.
     Même ordre de préférence que l'affectation finale ; les camions sans chauffeur désigné ni
     habituel se partagent ensuite les chauffeurs restants de leur transporteur.
     """
     eligible = {d.id: d for d in eligible_drivers(problem)}
     taken: set[str] = set()
-    matched: set[str] = set()
+    matched: dict[str, str] = {}
     preferences = {t.id: _preferred(problem, t.id, eligible) for t in trucks}
     for truck in trucks:  # 1. chauffeur du jour
         assigned = preferences[truck.id][0]
         if assigned is not None and assigned not in taken:
             taken.add(assigned)
-            matched.add(truck.id)
+            matched[truck.id] = assigned
     for truck in trucks:  # 2. chauffeur habituel
         if truck.id in matched:
             continue
         usual = next((d for d in preferences[truck.id][1] if d not in taken), None)
         if usual is not None:
             taken.add(usual)
-            matched.add(truck.id)
+            matched[truck.id] = usual
     for truck in trucks:  # 3. premier chauffeur libre du même transporteur
         if truck.id in matched:
             continue
@@ -59,8 +58,15 @@ def drivable_truck_ids(problem: PlanningProblem, trucks: list[TruckD]) -> set[st
         )
         if spare is not None:
             taken.add(spare)
-            matched.add(truck.id)
+            matched[truck.id] = spare
     return matched
+
+
+def drivable_truck_ids(problem: PlanningProblem, trucks: list[TruckD]) -> set[str]:
+    """Camions pouvant recevoir un chauffeur pour la journée (un chauffeur distinct par camion).
+
+    Évite au solveur de bâtir des tournées sur des camions que personne ne pourra conduire."""
+    return set(expected_drivers(problem, trucks))
 
 
 class _Agenda:

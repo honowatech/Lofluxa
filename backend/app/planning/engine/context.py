@@ -22,7 +22,7 @@ from app.planning.domain import (
     Window,
 )
 from app.planning.engine.compartments import assign_compartments, product_capacity_l
-from app.planning.engine.drivers import drivable_truck_ids
+from app.planning.engine.drivers import expected_drivers
 from app.planning.timing import stop_windows
 
 
@@ -55,6 +55,9 @@ class Context:
     stock: dict[tuple[str, str], float]  # stock restant par (dépôt, produit), tournées verrouillées déduites
     locked_by_truck: dict[str, list[TripD]]
     locked_order_ids: set[str]
+    # Créneaux interdits à chaque camion (RM-02) : ses tournées figées, plus celles que son chauffeur
+    # prévu fait sur un autre camion (autre plan publié du jour, camion immobilisé depuis…).
+    busy_by_truck: dict[str, list[TripD]] = field(default_factory=dict)
     _fit_cache: dict[tuple, bool] = field(default_factory=dict)
 
     @property
@@ -89,7 +92,12 @@ class Context:
         return self.problem.max_loadings(self.depots[depot_id]) - self.locked_loadings(truck_id, depot_id)
 
     def locked_duration_s(self, truck_id: str) -> int:
-        return sum(max(0, t.return_s - t.depart_s) for t in self.locked_by_truck.get(truck_id, []))
+        """RM-11 : service déjà fait par le camion et son chauffeur prévu sur des tournées figées."""
+        return sum(max(0, t.return_s - t.depart_s) for t in self.busy_trips(truck_id))
+
+    def busy_trips(self, truck_id: str) -> list[TripD]:
+        """Tournées figées dont le camion ne peut pas chevaucher les horaires (RM-02)."""
+        return self.busy_by_truck.get(truck_id, self.locked_by_truck.get(truck_id, []))
 
     def depot_start_windows(self, depot_id: str) -> list[Window]:
         """Créneaux d'arrivée au dépôt admissibles : horaires du dépôt à partir du début de journée."""
@@ -123,7 +131,17 @@ def build_context(problem: PlanningProblem, matrix: Matrix) -> Context:
             locked_order_ids.update(d.order_id for d in stop.deliveries)
 
     affectable = [t for t in problem.trucks if t.affectable and t.compartments]
-    drivable = drivable_truck_ids(problem, affectable)
+    drivers = expected_drivers(problem, affectable)
+    drivable = set(drivers)
+    # RM-02 / RM-11 : le chauffeur prévu d'un camion peut être engagé sur un autre camion par une
+    # tournée figée (autre plan publié du jour) ; ce créneau et cette durée sont pris au camion.
+    busy_by_truck: dict[str, list[TripD]] = {}
+    for truck_id in drivable:
+        busy = list(locked_by_truck.get(truck_id, []))
+        busy.extend(
+            t for t in problem.locked_trips if t.driver_id == drivers[truck_id] and t.truck_id != truck_id
+        )
+        busy_by_truck[truck_id] = busy
     return Context(
         problem=problem,
         matrix=matrix,
@@ -137,6 +155,7 @@ def build_context(problem: PlanningProblem, matrix: Matrix) -> Context:
         stock=stock,
         locked_by_truck=locked_by_truck,
         locked_order_ids=locked_order_ids,
+        busy_by_truck=busy_by_truck,
     )
 
 

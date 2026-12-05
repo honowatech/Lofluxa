@@ -104,11 +104,12 @@ def overlaps(a: TripD, b: TripD) -> bool:
 
 def schedule_truck_day(ctx: Context, trips: list[TripD]) -> list[tuple[TripD, UnservedReason, int | None]]:
     """Planifie dans l'ordre les tournées (non verrouillées) d'un même camion, sans chevauchement
-    entre elles ni avec ses tournées verrouillées (RM-02), et renvoie les tournées infaisables."""
+    entre elles ni avec les tournées figées du camion ou de son chauffeur prévu (RM-02), et renvoie
+    les tournées infaisables."""
     issues: list[tuple[TripD, UnservedReason, int | None]] = []
     if not trips:
         return issues
-    locked = sorted(ctx.locked_by_truck.get(trips[0].truck_id, []), key=lambda t: t.start_s)
+    locked = sorted(ctx.busy_trips(trips[0].truck_id), key=lambda t: t.start_s)
     min_start = ctx.params.day_start_s
     for trip in trips:
         schedule_packed(ctx, trip, min_start)

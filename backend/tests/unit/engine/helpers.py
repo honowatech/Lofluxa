@@ -198,7 +198,7 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
         if truck_d is None or depot is None or trip.driver_id not in drivers:
             errors.append(f"RM-01 : {label} sans camion, chauffeur ou dépôt valide")
             continue
-        if not trip.stops:
+        if not trip.stops and not is_locked:
             errors.append(f"{label} sans arrêt")
         by_truck.setdefault(trip.truck_id, []).append(trip)
         by_driver.setdefault(trip.driver_id, []).append(trip)
