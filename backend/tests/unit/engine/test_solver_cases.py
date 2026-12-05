@@ -559,3 +559,24 @@ def test_repli_sur_l_insertion_si_la_premiere_solution_s_enlise(monkeypatch):
     if len(attempts) == 2:  # l'enlisement dépend de l'ordre d'exploration du solveur
         assert attempts[0]["stalled_first_solution"] is True
         assert attempts[1]["first_solution_strategy"] == "PARALLEL_CHEAPEST_INSERTION"
+
+
+def test_depot_ferme_ce_jour_sans_livraison_fantome():
+    # Défaut L12 A6 : un second dépôt fermé ce jour-là (un dimanche, par exemple) n'a aucun véhicule ;
+    # resté nœud du modèle, il était visité comme un arrêt et relu comme la dernière commande candidate,
+    # livrée une seconde fois (volume au-delà de la commande et du stock, gabarit de station ignoré).
+    closed = DepotD("FERME", "FERME", 4.06, 9.71, windows=(), avg_wait_min=30)
+    open_ = DepotD("DEP", "DEP", 4.05, 9.70, windows=((6 * H, 18 * H),), avg_wait_min=30)
+    orders = [order(f"O{i}", f"S{i}", 4000) for i in range(1, 5)]
+    for depots in ([closed, open_], [open_, closed]):
+        problem, matrix = make_problem(
+            stations=NEAR,
+            orders=orders,
+            trucks=[truck("T1"), truck("T2")],
+            depots=depots,
+            stocks={("DEP", "SUPER"): 16_000, ("FERME", "SUPER"): 0},
+        )
+        result = _solve(problem, matrix)
+        assert {t.depot_id for t in result.trips} == {"DEP"}
+        delivered = [d.order_id for t in result.trips for s in t.stops for d in s.deliveries]
+        assert sorted(delivered) == ["O1", "O2", "O3", "O4"]  # chaque commande une seule fois

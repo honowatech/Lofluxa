@@ -171,7 +171,12 @@ class _Model:
         self.candidates = candidates
         self.slots = slots
         params, matrix = ctx.params, ctx.matrix
-        depots = ctx.problem.depots
+        # Seuls les dépôts d'où part au moins un véhicule sont des nœuds du modèle. Un dépôt sans véhicule
+        # (fermé ce jour-là, par exemple un dimanche) serait pour OR-Tools un arrêt ordinaire à visiter :
+        # relu comme une commande d'indice négatif, il ajoutait une livraison fantôme de la dernière
+        # commande candidate (défaut L12 A6 : stock dépassé, RM-08 / RM-09 / RM-16 dès le calcul).
+        used = {s.depot.id for s in slots}
+        depots = [d for d in ctx.problem.depots if d.id in used]
         self.n_depots = len(depots)
         depot_index = {d.id: i for i, d in enumerate(depots)}
         n_orders = len(candidates)
