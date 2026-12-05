@@ -166,3 +166,47 @@ signalements d'origine venaient des scripts de mise en données de L13 et L14.
 Construction et lancement des images Docker, serveur de routage OSRM réel sur la carte du Cameroun, certificat
 HTTPS, restauration chronométrée (critère d'acceptation 6), formation d'un dispatcher (critère 4). Voir
 `docs/EXPLOITATION.md` §12 et `docs/DEMO.md`.
+
+## 9. Reprise du 05/12/2026 (branche `claude/relaxed-cerf-t5kg9i`)
+
+Les huit branches du §8 sont fusionnées dans l'ordre prévu, sans conflit textuel. Branche d'intégration :
+`claude/relaxed-cerf-t5kg9i` (contient `claude/charming-wright-yri5q4`). État vérifié : back-end **813 tests
+verts** (suite complète, tests lents compris), 1 ignoré, ruff vert ; interface lint, **332 tests** et build verts ;
+parcours de navigateur : seconde passe complète verte sans vider la base (23 réussis, 5 captures ignorées).
+
+### Points du §8 « À vérifier en premier »
+
+1. **L5 + L6** : le test du reliquat d'une commande sous-livrée passe ; sa marque d'échec attendu est retirée.
+   `test_journee_perturbee.py` (L5 et L7) : conflit de sens résolu — le tableau de bord suit le récit retenu
+   par L5 (second plan resté brouillon, arrêt sauté non repris : `volume_skipped_l` = l'arrêt, `plans_total` = 1).
+2. **Parcours de navigateur** : les parcours L13 en échec le 28/11 passent. Première passe : un échec L12,
+   dû au point 3 ; seconde passe (base non vidée) entièrement verte.
+3. **`display_label` / `is_current`** : champs ajoutés à la main retirés de `frontend/src/features/plan/types.ts`.
+   Le libellé de L5 ne dit pas le statut : le sélecteur de l'écran Plan l'ajoute
+   (« Plan n° 1 du jour — version 1 · Publié, en vigueur · 05:42 »). Parcours et tests L12 alignés.
+4. Données de test de l'interface complétées pour les nouveaux champs (`plans[]`, `pending_drafts[]`,
+   `plan_id`, volumes sautés / repris, `warnings`, `equal_resources`, `published_plan_id`).
+
+### Défaut du moteur « un dimanche » (L2, question A6 de L12) : corrigé
+
+Cause : un dépôt fermé le jour J (dans la base partagée des parcours, un dépôt d'un autre lot fermé le
+dimanche) n'a aucun véhicule mais restait un nœud du modèle OR-Tools, donc un arrêt ordinaire ; relu avec un
+indice de commande négatif, il ajoutait une livraison fantôme de la dernière commande candidate. Correctif dans
+`backend/app/planning/engine/routing_model.py`, test `test_depot_ferme_ce_jour_sans_livraison_fantome`
+(échoue sans le correctif). Le jeu d'essai L12 n'écarte plus le dimanche ; ses parcours passent sur des dimanches.
+
+`docs/QUESTIONS.md` consolide maintenant les questions du 28/11 et les décisions attendues (nouvelle section
+« À trancher par le responsable du projet »).
+
+### Travail restant
+
+| Lot | Reste à faire |
+|---|---|
+| L2 | Vérifier que le moteur renvoie telles quelles les tournées figées sans livraison que L5 lui passe (`seq` > 9000). |
+| L10 | `created_at` dans `EventOut` (heure de saisie dans le Journal) ; trancher la pénurie déclarée après une panne. |
+| L15 | `docs/DEMO.md` : D8, E4 et A6 corrigés, constat du ré-import à retirer, récit de la journée perturbée, écarts E1 à E6 ; re-mesure. |
+| L9 | Retirer l'import des dépôts du contrôle préalable et, si possible, l'ordre imposé de `e2e/run.mjs`. |
+| L13 / L11 | Vérifier « livrée en partie » (L13) et le bandeau `pending_draft` (L11) contre la vraie API, au-delà des parcours existants. |
+
+Les décisions attendues du responsable (§8) restent ouvertes.
+
