@@ -501,8 +501,9 @@ rouvert à l'écran ici).
 ## 4. Critères d'acceptation (spec §13)
 
 Tests : `backend/tests/e2e/test_acceptance.py` (un test par critère vérifiable automatiquement).
-Suite complète du back-end le 21/11/2026 (`uv run pytest`, tests lents compris) : 773 tests, 771 réussis,
-1 ignoré, 1 `xfail` documenté (le défaut D8 ci-dessous) ; `uv run ruff check .` sans remarque.
+Suite complète du back-end le 09/12/2026 (`uv run pytest`, tests lents compris) : **825 réussis, 1 ignoré**,
+aucun `xfail` (le défaut D8 est corrigé), en 5 min 47 s ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
+1 `xfail`.)
 
 | # | Critère | Vérifié ici | Reste à vérifier ailleurs | Preuve |
 |---|---|---|---|---|
