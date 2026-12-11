@@ -23,7 +23,7 @@ from sqlalchemy.orm import selectinload
 
 from app.availability import service as availability_service
 from app.core.config import get_config
-from app.core.enums import PlanKind, PlanStatus, StopStatus
+from app.core.enums import PlanKind, PlanStatus, StopStatus, TripStatus
 from app.core.geo import latlon
 from app.core.time import hm_to_seconds, opening_windows, seconds_to_utc, utc_to_seconds
 from app.orders.models import Order
@@ -47,6 +47,7 @@ from app.planning.domain import (
 )
 from app.planning.engine import distance_matrix
 from app.planning.models import Plan, Stop, StopDelivery, Trip, TripCompartmentLoad
+from app.planning.violations.rules import LOADED_TRIP_STATUSES
 from app.referentials.models import Depot, Driver, Product, Station, Truck
 
 # --------------------------------------------------------------------------- temps (RM-20)
@@ -199,6 +200,8 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         loads=loads,
         locked=row.locked,
         ref=str(row.id),
+        # RM-08 V2 (lot V2 Règles) : une tournée chargée ne prend plus rien au stock déplaçable.
+        loaded=TripStatus(row.status) in LOADED_TRIP_STATUSES,
     )
 
 

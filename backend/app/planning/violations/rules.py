@@ -13,7 +13,7 @@ Règles (signature commune `(problem, trips)` sauf mention) :
     rm_05_compartment_capacity        RM-05  capacité utile des compartiments                    bloquant
     rm_06_compartment_single_product  RM-06  un seul produit par compartiment                    bloquant
     rm_07_compartment_allowed_product RM-07  produit autorisé dans le compartiment               bloquant
-    rm_08_depot_stock                 RM-08  stock dépôt (non renseigné : avertissement)         bloq./avert.
+    rm_08_depot_stock                 RM-08  déplaçable projeté (V2 ; non renseigné : avert.)    bloq./avert.
     rm_09_truck_size                  RM-09  gabarit accepté par la station                      bloquant
     rm_10_time_windows                RM-10  horaires station, fenêtre commande, horaires dépôt  avert./bloq.
     rm_11_service_duration            RM-11  durée de service par tournée et cumul chauffeur     bloquant
@@ -25,6 +25,17 @@ Règles (signature commune `(problem, trips)` sauf mention) :
                                       RM-17  tournée verrouillée inchangée après recalcul        bloquant
 
 Agrégation : `check_plan(problem, trips, unserved=None, matrix=None)` et `has_blocking(violations)`.
+
+Stock (addendum V2, `docs/SPEC_V2_Stock_Temps.md`) — calcul partagé par RM-08 et l'alerte de pénurie RS-08
+(`app.events.shortage`), une seule définition :
+
+    LOADED_TRIP_STATUSES                    statuts d'une tournée dont le chargement est fait
+    depot_pending_volumes(trip)             volume par produit encore à prendre au déplaçable du dépôt
+    depot_stock_coverage(demands)           volumes couverts, chargements pris dans l'ordre chronologique
+
+Produit à bord (RJ-03, RP-02, RP-03) : RM-05 / RM-06 / RM-07 comptent `trip.loads` + `trip.on_board`.
+Tournée sans chargement au dépôt (`trip.loads_at_depot = False`, RP-02 / reprise RP-03) : ni RM-08, ni
+RM-14, ni contrôle d'arrivée au dépôt (RM-10) ; RM-11 inchangé (`return_s − depart_s`).
 
 Prédicats de filtrage (définis dans `predicates.py`, réexportés ici) — à utiliser par le moteur pour
 ne construire que des solutions admissibles et par l'édition manuelle pour proposer les bons choix :
@@ -56,10 +67,12 @@ Conventions :
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from app.core.enums import Severity, TruckSize
+from app.core.enums import Severity, TripStatus, TruckSize
 from app.planning.domain import (
+    CompartmentLoadD,
     DepotD,
     DriverD,
     Matrix,
@@ -99,6 +112,7 @@ from app.planning.violations.predicates import (
 )
 
 __all__ = [
+    "LOADED_TRIP_STATUSES",
     "VOLUME_EPSILON_L",
     "assignable_drivers",
     "assignable_trucks",
@@ -108,6 +122,8 @@ __all__ = [
     "compartment_can_load",
     "compartment_usable_capacity_l",
     "delivery_volume_allowed",
+    "depot_pending_volumes",
+    "depot_stock_coverage",
     "has_blocking",
     "intervals_overlap",
     "is_driver_assignable",
@@ -142,6 +158,10 @@ BLOCKING = Severity.BLOCKING
 WARNING = Severity.WARNING
 
 _SIZE_FR = {TruckSize.SMALL: "petit", TruckSize.MEDIUM: "moyen", TruckSize.LARGE: "grand"}
+
+# Tournées dont le chargement est fait : leur volume a quitté le stock déplaçable (RM-08 V2, RS-01). Une
+# tournée `planned` ou `at_depot` n'est pas encore chargée.
+LOADED_TRIP_STATUSES = frozenset({TripStatus.LOADED, TripStatus.IN_PROGRESS, TripStatus.COMPLETED})
 
 
 # --------------------------------------------------------------------------- outillage interne
@@ -348,10 +368,26 @@ def rm_04_truck_eligible(problem: PlanningProblem, trips: list[TripD]) -> list[V
 # --------------------------------------------------------------------------- RM-05 / RM-06 / RM-07
 
 
+def _carried(trip: TripD) -> list[CompartmentLoadD]:
+    """Contenu des compartiments au départ : produit déjà à bord (transit, addendum V2) puis plan de
+    chargement au dépôt (chargement complémentaire)."""
+    return [*trip.on_board, *trip.loads]
+
+
+def _on_board_products(trip: TripD) -> dict[str, list[str]]:
+    """Produits déjà à bord, par compartiment (dans l'ordre d'apparition)."""
+    products: dict[str, list[str]] = defaultdict(list)
+    for load in trip.on_board:
+        if load.product_id not in products[load.compartment_id]:
+            products[load.compartment_id].append(load.product_id)
+    return products
+
+
 def rm_05_compartment_capacity(problem: PlanningProblem, trips: list[TripD]) -> list[ViolationD]:
     """RM-05 : volume chargé dans un compartiment ≤ capacité × (1 − marge de sécurité) (bloquant).
 
-    Contrôle le plan de chargement (`trip.loads`) et vérifie qu'il couvre bien tous les volumes à
+    Contrôle le contenu des compartiments au départ — produit déjà à bord (`trip.on_board`, addendum
+    V2) plus plan de chargement (`trip.loads`) — et vérifie qu'il couvre bien tous les volumes à
     livrer : un volume qui n'a trouvé place dans aucun compartiment (ou affecté à un compartiment
     qui n'appartient pas au camion) est une violation de capacité.
     """
@@ -364,8 +400,11 @@ def rm_05_compartment_capacity(problem: PlanningProblem, trips: list[TripD]) -> 
             continue
         compartments = {c.id: c for c in truck.compartments}
         loaded: dict[str, float] = defaultdict(float)
+        aboard: dict[str, float] = defaultdict(float)
         loaded_by_product: dict[str, float] = defaultdict(float)
-        for load in trip.loads:
+        for load in trip.on_board:
+            aboard[load.compartment_id] += load.planned_l
+        for load in _carried(trip):
             loaded[load.compartment_id] += load.planned_l
             if load.compartment_id in compartments:
                 loaded_by_product[load.product_id] += load.planned_l
@@ -384,12 +423,14 @@ def rm_05_compartment_capacity(problem: PlanningProblem, trips: list[TripD]) -> 
                 )
             elif not compartment_accepts_volume(compartment, volume, params):
                 usable = compartment_usable_capacity_l(compartment, params)
+                on_board_l = aboard.get(compartment_id, 0.0)
+                detail = f" (dont {_litres(on_board_l)} déjà à bord)" if on_board_l > VOLUME_EPSILON_L else ""
                 violations.append(
                     ViolationD(
                         "RM-05",
                         BLOCKING,
                         f"{index.trip_label(trip)} : compartiment {compartment.position} chargé à "
-                        f"{_litres(volume)} pour une capacité utile de {_litres(usable)} "
+                        f"{_litres(volume)}{detail} pour une capacité utile de {_litres(usable)} "
                         f"({_litres(compartment.capacity_l)} moins la marge de sécurité de "
                         f"{params.compartment_safety_margin_pct:g} %).",
                         trip.seq,
@@ -415,7 +456,11 @@ def rm_05_compartment_capacity(problem: PlanningProblem, trips: list[TripD]) -> 
 
 
 def rm_06_compartment_single_product(problem: PlanningProblem, trips: list[TripD]) -> list[ViolationD]:
-    """RM-06 : un compartiment ne contient qu'un seul produit par tournée (bloquant)."""
+    """RM-06 : un compartiment ne contient qu'un seul produit par tournée (bloquant).
+
+    Contrôle le plan de chargement, et le produit à bord s'il en mêle déjà plusieurs. Un chargement
+    complémentaire d'un autre produit que celui déjà à bord est signalé une seule fois, par RM-07
+    (compartiment déjà occupé par un produit à bord)."""
     index = _Index.of(problem)
     violations = []
     for trip in trips:
@@ -425,6 +470,9 @@ def rm_06_compartment_single_product(problem: PlanningProblem, trips: list[TripD
         for load in trip.loads:
             if load.product_id not in products[load.compartment_id]:
                 products[load.compartment_id].append(load.product_id)
+        for compartment_id, product_ids in _on_board_products(trip).items():
+            if len(product_ids) > 1:
+                products[compartment_id] = product_ids
         for compartment_id, product_ids in products.items():
             if len(product_ids) > 1:
                 codes = " et ".join(index.product_code(p) for p in product_ids)
@@ -442,7 +490,12 @@ def rm_06_compartment_single_product(problem: PlanningProblem, trips: list[TripD
 
 
 def rm_07_compartment_allowed_product(problem: PlanningProblem, trips: list[TripD]) -> list[ViolationD]:
-    """RM-07 : un compartiment ne reçoit qu'un produit de sa liste autorisée, si définie (bloquant)."""
+    """RM-07 : un compartiment ne reçoit qu'un produit de sa liste autorisée, si définie (bloquant).
+
+    Produit à bord (addendum V2, RJ-03 / §7) : un compartiment qui porte déjà du produit à bord ne
+    peut recevoir qu'un chargement complémentaire **du même produit** ; le produit à bord doit
+    lui-même figurer dans la liste autorisée du compartiment.
+    """
     index = _Index.of(problem)
     violations = []
     for trip in trips:
@@ -450,8 +503,26 @@ def rm_07_compartment_allowed_product(problem: PlanningProblem, trips: list[Trip
         if truck is None:
             continue
         compartments = {c.id: c for c in truck.compartments}
+        aboard = _on_board_products(trip)
         reported: set[tuple[str, str]] = set()
         for load in trip.loads:
+            compartment = compartments.get(load.compartment_id)
+            present = [p for p in aboard.get(load.compartment_id, []) if p != load.product_id]
+            if compartment is None or not present or (load.compartment_id, load.product_id) in reported:
+                continue
+            reported.add((load.compartment_id, load.product_id))
+            on_board_codes = " et ".join(index.product_code(p) for p in present)
+            violations.append(
+                ViolationD(
+                    "RM-07",
+                    BLOCKING,
+                    f"{index.trip_label(trip)} : le compartiment {compartment.position} porte déjà "
+                    f"{on_board_codes} à bord ; il ne peut recevoir qu'un chargement complémentaire "
+                    f"de {on_board_codes}, pas de {index.product_code(load.product_id)}.",
+                    trip.seq,
+                )
+            )
+        for load in _carried(trip):
             compartment = compartments.get(load.compartment_id)
             key = (load.compartment_id, load.product_id)
             if compartment is None or compartment.accepts(load.product_id) or key in reported:
@@ -474,29 +545,75 @@ def rm_07_compartment_allowed_product(problem: PlanningProblem, trips: list[Trip
 # --------------------------------------------------------------------------- RM-08
 
 
-def rm_08_depot_stock(problem: PlanningProblem, trips: list[TripD]) -> list[ViolationD]:
-    """RM-08 : volume total planifié d'un produit au départ d'un dépôt ≤ stock saisi pour J
-    (bloquant). Aucun stock saisi : avertissement « stock non renseigné ».
+def depot_pending_volumes(trip: TripD) -> dict[str, float]:
+    """RM-08 V2 / RS-08 : volume par produit que la tournée doit encore prendre au stock déplaçable de
+    son dépôt.
 
-    Une violation par (dépôt, produit), au niveau du plan (pas de `trip_seq`).
+    - tournée déjà chargée (`trip.loaded`, statuts `LOADED_TRIP_STATUSES`) : rien, son volume a déjà
+      quitté le déplaçable (il est en transit) ;
+    - tournée sans chargement au dépôt (`loads_at_depot = False`, RP-02, reprise RP-03) : rien ;
+    - sinon : volume à livrer (question R5 du lot L1) moins le produit déjà à bord (RJ-03 : seul le
+      complément est chargé au dépôt).
+
+    Les tournées des autres plans publiés transmises pour les cumuls (`seq` > 9000, lot V3) n'ont ni
+    livraisons ni plan de chargement : elles ne comptent pas ici, leurs chargements sont déjà déduits
+    de `problem.depot_stocks` (déplaçable projeté, RS-09) — pas de double compte.
+    """
+    if trip.loaded or not trip.loads_at_depot:
+        return {}
+    aboard: dict[str, float] = defaultdict(float)
+    for load in trip.on_board:
+        aboard[load.product_id] += load.planned_l
+    pending = {}
+    for product_id, volume in trip.volumes_by_product().items():
+        rest = volume - aboard.get(product_id, 0.0)
+        if rest > VOLUME_EPSILON_L:
+            pending[product_id] = rest
+    return pending
+
+
+def depot_stock_coverage(demands: Iterable[tuple[float, float]]) -> list[float]:
+    """RM-08 V2 / RS-08 : volume couvert de chaque chargement d'un (dépôt, produit).
+
+    `demands` : chargements **dans l'ordre chronologique**, chacun `(volume à charger, déplaçable projeté
+    à l'heure de ce chargement)` (RS-07 : réceptions prévues avant cette heure comprises, chargements
+    des autres plans publiés déduits). Chaque chargement prend ce qui reste du déplaçable projeté après
+    les chargements précédents du plan ; une réception prévue entre deux chargements profite donc au
+    second seulement. Un chargement entièrement couvert renvoie son volume.
+    """
+    consumed = 0.0
+    covered = []
+    for volume, available in demands:
+        part = min(volume, max(available - consumed, 0.0))
+        consumed += part
+        covered.append(part)
+    return covered
+
+
+def rm_08_depot_stock(problem: PlanningProblem, trips: list[TripD]) -> list[ViolationD]:
+    """RM-08 (V2, addendum §3) : pour (dépôt, produit), Σ volumes planifiés **pas encore chargés**
+    (`depot_pending_volumes`) ≤ **déplaçable projeté** disponible pour le plan (`problem.depot_stocks`,
+    RS-07 / RS-09 : déduction faite des chargements prévus des autres plans publiés). Bloquant. Aucun
+    inventaire : avertissement « stock non renseigné » (inchangé).
+
+    Les tournées déjà chargées ne comptent plus. Une violation par (dépôt, produit), au niveau du plan
+    (pas de `trip_seq`) ; le message nomme la première tournée non couverte et son heure d'arrivée au
+    dépôt.
     """
     index = _Index.of(problem)
-    totals: dict[tuple[str, str], float] = defaultdict(float)
-    concerned: dict[tuple[str, str], list[TripD]] = defaultdict(list)
-    for trip in trips:
-        for product_id, volume in trip.volumes_by_product().items():
-            if volume <= 0:
-                continue
-            totals[(trip.depot_id, product_id)] += volume
-            concerned[(trip.depot_id, product_id)].append(trip)
+    pending: dict[tuple[str, str], list[tuple[TripD, float]]] = defaultdict(list)
+    for trip in _by_start(trips):
+        for product_id, volume in depot_pending_volumes(trip).items():
+            pending[(trip.depot_id, product_id)].append((trip, volume))
 
     violations = []
-    for (depot_id, product_id), planned in totals.items():
+    for (depot_id, product_id), loads in pending.items():
         depot = index.depots.get(depot_id)
         if depot is None:
             continue
+        planned = sum(volume for _, volume in loads)
         product = index.product_code(product_id)
-        tours = f"tournées concernées : {_seqs(concerned[(depot_id, product_id)])}"
+        tours = f"tournées concernées : {_seqs([trip for trip, _ in loads])}"
         stock = problem.depot_stocks.get((depot_id, product_id))
         if stock is None:
             violations.append(
@@ -507,16 +624,27 @@ def rm_08_depot_stock(problem: PlanningProblem, trips: list[TripD]) -> list[Viol
                     f"({_litres(planned)} planifiés ; {tours}).",
                 )
             )
-        elif planned > stock + VOLUME_EPSILON_L:
-            violations.append(
-                ViolationD(
-                    "RM-08",
-                    BLOCKING,
-                    f"Dépôt {depot.code} : {_litres(planned)} de {product} planifiés pour un stock "
-                    f"disponible de {_litres(stock)} (dépassement de {_litres(planned - stock)} ; "
-                    f"{tours}).",
-                )
+            continue
+        covered = depot_stock_coverage((volume, stock) for _, volume in loads)
+        short = [
+            (trip, volume - part)
+            for (trip, volume), part in zip(loads, covered, strict=True)
+            if volume - part > VOLUME_EPSILON_L
+        ]
+        if not short:
+            continue
+        first, _ = short[0]
+        missing = sum(gap for _, gap in short)
+        violations.append(
+            ViolationD(
+                "RM-08",
+                BLOCKING,
+                f"Dépôt {depot.code} : {_litres(planned)} de {product} planifiés et pas encore chargés "
+                f"pour un déplaçable projeté de {_litres(stock)} (dépassement de {_litres(missing)}). "
+                f"Première tournée non couverte : {first.seq}, arrivée au dépôt à "
+                f"{_clock(first.start_s)} ; {tours}.",
             )
+        )
     return violations
 
 
@@ -620,13 +748,16 @@ def rm_10_time_windows(problem: PlanningProblem, trips: list[TripD]) -> list[Vio
     commande si elle existe. Retard ≤ `window_tolerance_min` : avertissement ; au-delà : bloquant.
 
     Contrôle aussi, avec la même gradation, l'arrivée au dépôt (`start_s`) par rapport à ses
-    horaires d'ouverture. Une arrivée en avance n'est pas un retard : le camion attend l'ouverture
-    (`arrival_s` est déjà l'heure de début de service).
+    horaires d'ouverture, sauf pour une tournée sans chargement au dépôt (`loads_at_depot = False`).
+    Une arrivée en avance n'est pas un retard : le camion attend l'ouverture (`arrival_s` est déjà
+    l'heure de début de service).
     """
     index = _Index.of(problem)
     violations = []
     for trip in trips:
-        depot = index.depots.get(trip.depot_id)
+        # Tournée sans chargement au dépôt (RP-02, reprise RP-03) : `start_s` est l'arrivée au point de
+        # départ hors dépôt, pas au dépôt ; les horaires du dépôt ne la concernent pas.
+        depot = index.depots.get(trip.depot_id) if trip.loads_at_depot else None
         if depot is not None:
             late = lateness_s(trip.start_s, depot.windows)
             severity = window_severity(late, problem.params)
@@ -718,12 +849,13 @@ def rm_14_max_loadings(problem: PlanningProblem, trips: list[TripD]) -> list[Vio
     """RM-14 : un camion ne dépasse pas le nombre maximal de chargements par jour du dépôt (bloquant).
 
     Les chargements sont comptés par (camion, dépôt). La violation est rattachée au premier
-    chargement en trop.
+    chargement en trop. Une tournée sans chargement au dépôt (`loads_at_depot = False`, RP-02,
+    reprise RP-03) ne compte pas de chargement.
     """
     index = _Index.of(problem)
     groups: dict[tuple[str, str], list[TripD]] = defaultdict(list)
     for trip in trips:
-        if trip.truck_id and trip.depot_id in index.depots:
+        if trip.truck_id and trip.depot_id in index.depots and trip.loads_at_depot:
             groups[(trip.truck_id, trip.depot_id)].append(trip)
 
     violations = []

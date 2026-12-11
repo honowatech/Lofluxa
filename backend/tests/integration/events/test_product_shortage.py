@@ -1,5 +1,8 @@
 """F6.3 — produit indisponible au dépôt : déclaration (Supply), tournées impactées, résolution."""
 
+import uuid
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import func, select
 
@@ -8,8 +11,57 @@ from app.core.enums import OrderStatus, PlanStatus
 from app.orders.models import Order
 from app.planning.checking import load_plan
 from app.planning.models import Plan
-from tests.integration.events.conftest import DAY
+from app.stock import service as stock_service
+from tests.integration.events.conftest import DAY, at
 from tests.integration.events.helpers import advance, get_plan, record_loading, trip_by_seq
+
+
+class FakeStock:
+    """Doublure du module stock (lot V1, `app.stock.service`) : inventaires du déplaçable et réceptions
+    prévues ; projection RS-07 = dernier inventaire + réceptions prévues jusqu'à l'heure demandée."""
+
+    def __init__(self) -> None:
+        self.counts: list[tuple] = []
+        self.receipts: list[tuple] = []
+        self.projections: list[tuple] = []
+
+    def receipt(self, depot_id, product_id, when, volume) -> None:
+        self.receipts.append((depot_id, product_id, when, Decimal(volume)))
+
+    def _movable(self, depot_id, product_id) -> Decimal | None:
+        found = [c for c in self.counts if c[0] == depot_id and c[1] == product_id]
+        return found[-1][2] if found else None
+
+    async def record_count(self, session, depot_id, product_id, movable_l, occurred_at):
+        previous = self._movable(depot_id, product_id)
+        self.counts.append((depot_id, product_id, Decimal(movable_l), occurred_at))
+        return uuid.uuid4(), None if previous is None else Decimal(movable_l) - previous
+
+    async def depot_stock(self, session, depot_id, product_id, when):
+        movable = self._movable(depot_id, product_id)
+        return stock_service.DepotStockView(
+            depot_id, product_id, when, movable, Decimal(0), movable, None, None
+        )
+
+    async def projected_movable(self, session, depot_id, product_id, when, *, exclude_plan_ids=None):
+        self.projections.append((depot_id, product_id, when, set(exclude_plan_ids or ())))
+        movable = self._movable(depot_id, product_id)
+        if movable is None:
+            return None
+        return movable + sum(
+            (r[3] for r in self.receipts if r[0] == depot_id and r[1] == product_id and r[2] <= when),
+            Decimal(0),
+        )
+
+
+@pytest.fixture
+def fake_stock(monkeypatch, world, spare) -> FakeStock:
+    fake = FakeStock()
+    for code in ("SUPER", "GASOIL"):
+        fake.counts.append((spare.depot2.id, world.products[code].id, Decimal(100000), None))
+    for name in ("record_count", "depot_stock", "projected_movable"):
+        monkeypatch.setattr(stock_service, name, getattr(fake, name))
+    return fake
 
 
 def _declare(world, code="GASOIL", liters=9000, **extra) -> dict:
@@ -102,25 +154,22 @@ async def test_declaration_signale_les_tournees_impactees(client, db, auth_heade
     assert live.status_code == 200 and [t["trip_seq"] for t in live.json()["impacted_trips"]] == [2]
 
 
-async def test_declaration_tient_compte_de_ce_qui_est_deja_charge(
+async def test_RS_08_saisie_inferieure_au_deja_charge_jamais_refusee(
     client, auth_headers, world, published, spare
 ):
+    """RS-01 / RS-08 : la saisie est un inventaire du déplaçable, qui ne compte pas le produit déjà
+    chargé. Une valeur inférieure au chargé n'est plus refusée (ancien `stock_below_loaded`)."""
     fleet = await auth_headers("fleet")
     trip1 = trip_by_seq(await get_plan(client, fleet, published.id), 1)
     await record_loading(client, fleet, trip1)
     await advance(client, fleet, trip1["id"], "at_depot", "loaded")
 
-    # Stock total du jour inférieur à ce qui est déjà parti : saisie incohérente.
-    refused = await client.post(
-        "/events/product-shortage", json=_declare(world, liters=5000), headers=await auth_headers("supply")
-    )
-    assert refused.status_code == 422 and refused.json()["code"] == "stock_below_loaded"
-    assert refused.json()["details"][0]["loaded_l"] == 8000
-
-    body = await _open_shortage(client, auth_headers, world, liters=10000)
-    assert body["loaded_l"] == 8000 and body["remaining_l"] == 2000 and body["planned_unloaded_l"] == 9000
+    # 5 000 L déplaçables, alors que 8 000 L sont déjà partis : saisie acceptée.
+    body = await _open_shortage(client, auth_headers, world, liters=5000)
+    assert body["loaded_l"] == 8000 and body["remaining_l"] == 5000 and body["planned_unloaded_l"] == 9000
     trip = body["impacted_trips"][0]
-    assert (trip["trip_seq"], trip["covered_l"], trip["shortfall_l"]) == (2, 2000, 7000)
+    assert (trip["trip_seq"], trip["covered_l"], trip["shortfall_l"]) == (2, 5000, 4000)
+    assert "hors produit déjà chargé" in body["event"]["summary"]
 
 
 async def test_stock_suffisant_aucune_tournee_impactee(client, auth_headers, world, published, spare):
@@ -442,15 +491,14 @@ async def test_heure_de_la_penurie_et_de_sa_resolution(client, auth_headers, wor
     assert times["declared"] == iso(at(9, 15)) and times["shortage_resolution"] == iso(at(9, 40))
 
 
-async def test_RM_08_penurie_apres_une_panne_le_produit_charge_reste_hors_stock(
-    client, auth_headers, world, published, spare
+async def test_RM_08_penurie_apres_une_panne_le_produit_en_transit_hors_du_deplacable(
+    client, auth_headers, world, published, spare, fake_stock
 ):
     """Panne juste après le chargement de la tournée 1 (gasoil 8 000 L), puis pénurie de gasoil.
 
-    La spec (F6.1, F6.3, RM-08, RM-19) ne dit pas ce que devient le produit resté dans le camion en
-    panne (question L10-1). Valeur prudente : ce qui a quitté le dépôt n'y est plus. Les 8 000 L
-    chargés sur la tournée d'origine restent « déjà chargés », et la tournée de remplacement, qui
-    recharge au dépôt, attend à nouveau 8 000 L de ce même stock.
+    Addendum V2 (réponse à L10-26) : les 8 000 L chargés sont **en transit** dans le camion en panne
+    (RS-10, RP-01) ; ils ne font plus partie du déplaçable, qui est ce que Supply saisit (RS-01). La
+    tournée de remplacement, qui recharge au dépôt, et la tournée 2 attendent 17 000 L du déplaçable.
     """
     from tests.integration.events.helpers import start_trip
 
@@ -467,26 +515,24 @@ async def test_RM_08_penurie_apres_une_panne_le_produit_charge_reste_hors_stock(
     assert breakdown["published"] is True, breakdown["violations"]
     assert breakdown["kept_stop_ids"] == []  # rien de livré : la tournée d'origine est vide
 
-    # Un stock inférieur à ce qui a quitté le dépôt est incohérent, comme sans panne.
-    refused = await client.post(
-        "/events/product-shortage", json=_declare(world, liters=1), headers=await auth_headers("supply")
-    )
-    assert refused.status_code == 422, refused.text
-    assert refused.json()["code"] == "stock_below_loaded"
-    assert refused.json()["details"][0]["loaded_l"] == 8000
+    # Une saisie n'est jamais refusée (RS-08), même de 1 L.
+    tiny = await _open_shortage(client, auth_headers, world, liters=1)
+    assert tiny["status"] == "open" and tiny["shortfall_l"] == 16999
 
-    # 20 000 L au total : 8 000 déjà partis, 12 000 pour le remplacement (8 000) et la tournée 2 (9 000).
-    body = await _open_shortage(client, auth_headers, world, liters=20000)
-    assert body["loaded_l"] == 8000 and body["remaining_l"] == 12000
-    assert body["planned_unloaded_l"] == 17000 and body["shortfall_l"] == 5000
-    # Tournée 2 (départ 06:00) couverte en entier ; la tournée de remplacement n'a plus que 3 000 L.
+    # 10 000 L déplaçables : la tournée 2 (9 000 L) est couverte, le remplacement n'a plus que 1 000 L.
+    body = await _open_shortage(client, auth_headers, world, liters=10000)
+    assert fake_stock.counts[-1][2] == 10000  # inventaire enregistré par le module stock (RS-01)
+    assert body["loaded_l"] == 8000  # information : le produit du camion en panne, en transit
+    assert (
+        body["remaining_l"] == 10000 and body["planned_unloaded_l"] == 17000 and body["shortfall_l"] == 7000
+    )
     replacement = body["impacted_trips"]
     assert [(t["trip_id"], t["planned_l"], t["covered_l"], t["shortfall_l"]) for t in replacement] == [
-        (breakdown["new_trip_id"], 8000, 3000, 5000)
+        (breakdown["new_trip_id"], 8000, 1000, 7000)
     ]
-    assert "déjà chargé 8 000 L" in body["event"]["summary"]
+    assert "8 000 L en transit ou livré" in body["event"]["summary"]
 
-    # La tournée de remplacement réduite à 3 000 L : plus aucune tournée impactée, l'alerte est close.
+    # La tournée de remplacement réduite à 1 000 L : plus aucune tournée impactée, l'alerte est close.
     resolved = await client.post(
         f"/events/{body['event']['id']}/resolve",
         json={"resolutions": [{"trip_id": breakdown["new_trip_id"], "action": "reduce"}]},
@@ -495,4 +541,49 @@ async def test_RM_08_penurie_apres_une_panne_le_produit_charge_reste_hors_stock(
     assert resolved.status_code == 200, resolved.text
     resolved = resolved.json()
     assert resolved["status"] == "resolved" and resolved["impacted_trips"] == []
-    assert resolved["event"]["payload"]["impacted_trips"][0]["resolution"]["to_l"] == 3000
+    assert resolved["event"]["payload"]["impacted_trips"][0]["resolution"]["to_l"] == 1000
+
+
+async def _delay_trip2(db, published, hour: int) -> None:
+    """La tournée 2 arrive au dépôt à `hour` h UTC (la tournée 1 reste à 05:00 UTC)."""
+    trip2 = next(t for t in published.trips if t.seq == 2)
+    trip2.planned_start_at = at(hour)
+    await db.commit()
+
+
+async def test_RS_08_reception_prevue_avant_le_chargement_couvre_la_tournee(
+    client, db, auth_headers, world, published, spare, fake_stock
+):
+    """Déplaçable 9 000 L ; réception de 8 000 L prévue à 07:00 UTC, avant l'arrivée de la tournée 2
+    (09:00 UTC) : la tournée 1 (8 000 L, 05:00) puis la tournée 2 (9 000 L) sont couvertes (RS-07)."""
+    await _delay_trip2(db, published, 9)
+    fake_stock.receipt(world.depot.id, world.products["GASOIL"].id, at(7), 8000)
+    body = await _open_shortage(client, auth_headers, world, liters=9000)
+    assert body["status"] == "no_impact" and body["impacted_trips"] == []
+    # La projection est demandée à l'heure de chaque chargement, hors lignée examinée (RS-07).
+    asked = [(when, exclude) for _, _, when, exclude in fake_stock.projections]
+    assert {when for when, _ in asked} >= {at(5), at(9)}
+    assert all(published.id in exclude for _, exclude in asked)
+
+
+async def test_RS_08_reception_prevue_apres_le_chargement_ne_le_couvre_pas(
+    client, db, auth_headers, world, published, spare, fake_stock
+):
+    await _delay_trip2(db, published, 9)
+    fake_stock.receipt(world.depot.id, world.products["GASOIL"].id, at(11), 8000)
+    body = await _open_shortage(client, auth_headers, world, liters=9000)
+    assert [(t["trip_seq"], t["covered_l"], t["shortfall_l"]) for t in body["impacted_trips"]] == [
+        (2, 1000, 8000)
+    ]
+
+
+async def test_RS_08_tournee_deja_chargee_ne_compte_plus(
+    client, auth_headers, world, published, spare, fake_stock
+):
+    """Même calcul que RM-08 V2 : seules les tournées `planned` / `at_depot` prennent au déplaçable."""
+    fleet = await auth_headers("fleet")
+    trip1 = trip_by_seq(await get_plan(client, fleet, published.id), 1)
+    await record_loading(client, fleet, trip1)
+    await advance(client, fleet, trip1["id"], "at_depot", "loaded")
+    body = await _open_shortage(client, auth_headers, world, liters=9000)
+    assert body["status"] == "no_impact" and body["planned_unloaded_l"] == 9000 and body["loaded_l"] == 8000

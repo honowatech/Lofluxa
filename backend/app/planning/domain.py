@@ -241,6 +241,9 @@ class TripD:
     loads_at_depot: bool = True
     # Produit déjà à bord au départ (transit, RJ-03 / RP-02 / RP-03), en plus de `loads` chargé au dépôt.
     on_board: list[CompartmentLoadD] = field(default_factory=list)
+    # Chargement fait (statuts `loaded`, `in_progress`, `completed`) : son volume a déjà quitté le stock
+    # déplaçable du dépôt et ne compte plus dans RM-08 V2 (lot V2 Règles).
+    loaded: bool = False
 
     def volumes_by_product(self) -> dict[str, float]:
         totals: dict[str, float] = {}
