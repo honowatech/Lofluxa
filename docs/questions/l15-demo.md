@@ -39,13 +39,14 @@ métier : ce sont des données de démonstration, à remplacer par les référen
 | L15-18 | Quelle tournée mettre en panne dans `run_day.py --breakdown` ? | La première, dans l'ordre des départs, qui a au moins deux arrêts et qui est la dernière de son camion ce jour-là : la panne a lieu après son premier arrêt, et aucune autre tournée du camion ne laisse la nouvelle version en brouillon (question L10-6). Le remplaçant est le premier camion que l'assistant (`GET /events/replacement-options`) déclare éligible. |
 | L15-19 | Deux plans publiés le même jour (plan principal + plan des commandes d'un arrêt sauté) : le second ignorait les tournées du premier (RM-02, RM-14 ; question L5-8) et n'apparaissait pas au tableau de bord (question L7-17). | **Résolu** par L5 et L7 : ressources des autres plans publiés prises en compte, tableau de bord multi-plans. Conséquence pour le récit : dans la journée perturbée, le second calcul ne trouve plus de camion (décision attendue du responsable, `docs/PLAN.md` §8 ; valeur appliquée : commande non servie). |
 | L15-20 | Critère 4 (dispatcher autonome après une heure de formation) : que peut-on automatiser ? | La faisabilité seulement : un test enchaîne les cinq gestes avec le compte dispatcher par l'API, et deux gestes (calcul, publication) ont été rejoués à la souris. L'autonomie après formation se constate chez OLA. |
+| L15-25 | Le verdict de la comparaison (`verdict.success`, « Objectif atteint ») ne porte que sur le gain kilométrique : il reste « atteint » quand B sert moins de commandes que A (`orders_served_ok` faux). Vu le 11/12 en enchaînant J5 après J4 le même jour (B : 19 / 20 pour A : 20 / 20). Faut-il un verdict global qui exige les trois critères ? | Non tranché ici (lot L7) : les trois critères sont affichés à côté du verdict, à l'écran et dans le PDF. La démo fait J5 sur un jour sans incident. |
 | L15-22 | Dans la journée perturbée, le second plan (sans tournée, une commande urgente non servie, RM-15 bloquante) reste brouillon. Sans version publiée, il n'entre ni dans `plans[]` ni dans `pending_drafts` du tableau de bord : faut-il le signaler à la Journée autrement que par « 1 commande urgente en attente » ? | Non : comportement de L7 conservé (le compteur de la Journée signale la commande). Le dispatcher la reporte explicitement s'il le décide. |
 
 ## Défauts trouvés en rejouant la démonstration (09/12/2026)
 
-Non corrigés ici (consigne du lot : documentation seulement). Chacun est contourné dans `docs/DEMO.md`.
+L15-21 est corrigé (11/12) ; les autres ne le sont pas et sont contournés dans `docs/DEMO.md`.
 
-### L15-21 — `load_demo.py` ressaisit les stocks dépôt à chaque passage (scripts de démonstration, L15)
+### L15-21 — `load_demo.py` ressaisissait les stocks dépôt à chaque passage (scripts de démonstration, L15) — corrigé le 11/12
 
 - **Étapes** : `load_demo.py demo_douala --compute`, `run_day.py demo_douala --until publish`, puis
   `run_day.py demo_douala --shortage --breakdown` (stock de gasoil ramené à 38 000 L par Supply), puis
@@ -55,11 +56,15 @@ Non corrigés ici (consigne du lot : documentation seulement). Chacun est contou
 - **Obtenu** : « Stocks dépôt du 12/01/2027 : 3 couple(s) (dépôt, produit) saisis » à chaque passage ;
   `GET /availability/depot-stocks` rend GASOIL 64 000 L, saisi par « Supply Démo » à l'heure du second
   passage. La pénurie déclarée est effacée sans message. `put_depot_stocks` envoie toujours le `PUT`.
-- **Contournement** (DEMO.md J5) : faire la comparaison sur un autre jour (`--day`), ou ressaisir le stock
-  à l'écran Disponibilité. Piste : ne saisir que les couples sans stock du jour.
-- Au passage : la docstring de `load_demo.py` annonce encore que réimporter `orders.xlsx` après un report
-  recrée la commande (question L3-15), ce qui n'est plus vrai ; celle de `run_day.py` annonce un « second
-  plan publié » à l'étape 7, qui reste brouillon dans la journée perturbée. Non modifiées (code).
+- **Correction** : `DemoApi.put_depot_stocks` lit d'abord les stocks du jour et ne saisit que les couples
+  (dépôt, produit) encore non renseignés ; un stock déjà saisi est conservé, et signalé s'il diffère du jeu
+  (« stock du jour différent du jeu, conservé : SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L) » ;
+  `LoadSummary.stocks_kept`). Test : `test_chargeur_rejoue_apres_une_penurie_conserve_le_stock_declare`
+  (`tests/e2e/test_jeux_importables.py`). Les docstrings de `load_demo.py` (ré-import des commandes
+  reportées) et de `run_day.py` (étape 7, second plan) sont remises à jour.
+- **Conséquence pour la démo** : J5 enchaîné après J4 le même jour compare désormais sous pénurie et sans
+  le camion en panne (A : 1 violation RM-08 ; B : 19 / 20). J5 se fait sur un jour sans incident
+  (`DEMO.md` J5). Avant le correctif, la remise silencieuse du stock masquait cet effet.
 
 ### L15-23 — Chargement et Suivi : deux plans publiés en version 1 affichent la même mention « Plan v1 » (L13)
 

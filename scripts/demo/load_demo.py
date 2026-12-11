@@ -22,11 +22,12 @@
    `make_reference_day.py`), rejeu par le moteur, comparaison A/B et, avec `--pdf`, rapport PDF.
 
 `--no-orders` : référentiels et stocks seulement. `--ab` sans `--compute` n'importe pas non plus les
-commandes du jour (la journée de référence crée les siennes) ; attention, réimporter `orders.xlsx`
-après le report d'une commande la recrée, car l'import ignore les commandes reportées (question L3-15).
+commandes du jour (la journée de référence crée les siennes).
 
-Rejouable sans doublons : un second passage n'annonce que des lignes « inchangées », ne ressaisit pas un
-stock identique et ne confirme que les commandes encore en brouillon.
+Rejouable sans doublons : un second passage n'annonce que des lignes « inchangées » (commandes
+comprises, quel que soit leur statut), ne saisit que les stocks dépôt encore non renseignés pour le
+jour (un stock déjà saisi, par exemple après une pénurie, est conservé et signalé s'il diffère du jeu)
+et ne confirme que les commandes encore en brouillon.
 
 `--day` : les commandes et les stocks sont datés du jour voulu (le fichier de commandes est alors
 reconstruit à partir du jeu au lieu d'être lu sur le disque ; le format est le même).
@@ -80,6 +81,11 @@ class DemoError(RuntimeError):
     """Étape de chargement refusée par l'API : le message reprend la réponse reçue."""
 
 
+def _litres(volume: float) -> str:
+    """Volume lisible : « 38 000 L »."""
+    return f"{float(volume):,.0f} L".replace(",", " ")
+
+
 @dataclass
 class LoadSummary:
     name: str
@@ -88,6 +94,7 @@ class LoadSummary:
     timings: dict[str, float] = field(default_factory=dict)
     users_created: list[str] = field(default_factory=list)
     stocks_entered: int = 0
+    stocks_kept: list[str] = field(default_factory=list)  # stocks du jour différents du jeu, conservés
     assignments: int = 0
     orders_confirmed: int = 0
     orders_total: int = 0
@@ -179,25 +186,38 @@ class DemoApi:
 
     # ----- disponibilité du jour (F2.1, F2.4)
 
-    async def put_depot_stocks(self, day: date, items: list[dict[str, Any]]) -> int:
+    async def put_depot_stocks(self, day: date, items: list[dict[str, Any]]) -> tuple[int, list[str]]:
+        """Saisit les stocks dépôt du jeu pour les couples (dépôt, produit) **sans stock du jour**.
+
+        Un stock déjà renseigné ce jour-là n'est jamais remplacé : il peut venir d'une pénurie déclarée
+        par Supply ou d'une saisie à l'écran, et le chargeur ne doit pas l'effacer en silence (F1.6).
+        Renvoie le nombre de couples saisis et, pour les couples conservés dont la valeur diffère du
+        jeu, un libellé lisible (« SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L) »)."""
         depots = {d["code"]: d["id"] for d in await self.get_all("/depots", "supply")}
         products = {p["code"]: p["id"] for p in await self.get_all("/products", "supply")}
-        payload = {
-            "items": [
-                {
-                    "depot_id": depots[item["depot_code"]],
-                    "product_id": products[item["product_code"]],
-                    "available_l": item["available_l"],
-                }
-                for item in items
-            ]
+        current = {
+            (s["depot_id"], s["product_id"]): s["available_l"]
+            for s in await self.get_all("/availability/depot-stocks", "supply", day=day.isoformat())
         }
-        if not payload["items"]:
-            return 0
-        await self.call(
-            "PUT", "/availability/depot-stocks", "supply", params={"day": day.isoformat()}, json=payload
-        )
-        return len(payload["items"])
+        payload: dict[str, list[dict[str, Any]]] = {"items": []}
+        kept: list[str] = []
+        for item in items:
+            key = (depots[item["depot_code"]], products[item["product_code"]])
+            entered = current.get(key)
+            if entered is None:
+                payload["items"].append(
+                    {"depot_id": key[0], "product_id": key[1], "available_l": item["available_l"]}
+                )
+            elif float(entered) != float(item["available_l"]):
+                kept.append(
+                    f"{item['depot_code']} {item['product_code']} : {_litres(entered)} conservés "
+                    f"(jeu : {_litres(item['available_l'])})"
+                )
+        if payload["items"]:
+            await self.call(
+                "PUT", "/availability/depot-stocks", "supply", params={"day": day.isoformat()}, json=payload
+            )
+        return len(payload["items"]), kept
 
     async def put_driver_assignments(self, day: date, assignments: list[dict[str, str]]) -> int:
         """Affectations du jour camion → chauffeur ; celles déjà en place ne sont pas renvoyées."""
@@ -412,8 +432,14 @@ async def load_demo(
             f"{counts['unchanged']} inchangé(s), {counts['warnings']} avertissement(s)"
         )
 
-    summary.stocks_entered = await api.put_depot_stocks(day, stocks["items"])
-    log(f"→ Stocks dépôt du {day:%d/%m/%Y} : {summary.stocks_entered} couple(s) (dépôt, produit) saisis")
+    summary.stocks_entered, summary.stocks_kept = await api.put_depot_stocks(day, stocks["items"])
+    already = len(stocks["items"]) - summary.stocks_entered
+    log(
+        f"→ Stocks dépôt du {day:%d/%m/%Y} : {summary.stocks_entered} couple(s) (dépôt, produit) saisis, "
+        f"{already} déjà renseigné(s) laissé(s) tel(s) quel(s)"
+    )
+    for line in summary.stocks_kept:
+        log(f"   stock du jour différent du jeu, conservé : {line}")
     summary.assignments = await api.put_driver_assignments(day, compute_info["driver_assignments"])
     if compute_info["driver_assignments"]:
         log(f"→ Affectations du jour camion → chauffeur : {summary.assignments} posée(s)")

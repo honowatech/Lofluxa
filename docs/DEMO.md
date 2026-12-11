@@ -174,7 +174,7 @@ uv run python ../scripts/demo/load_demo.py demo_douala
 → Import trucks.xlsx : 4 créé(s), 0 mis à jour, 0 inchangé(s), 2 avertissement(s)
 → Import drivers.xlsx : 5 créé(s), 0 mis à jour, 0 inchangé(s), 0 avertissement(s)
 → Import orders.xlsx : 20 créé(s), 0 mis à jour, 0 inchangé(s), 0 avertissement(s)
-→ Stocks dépôt du 12/01/2027 : 3 couple(s) (dépôt, produit) saisis
+→ Stocks dépôt du 12/01/2027 : 3 couple(s) (dépôt, produit) saisis, 0 déjà renseigné(s) laissé(s) tel(s) quel(s)
 → Affectations du jour camion → chauffeur : 0 posée(s)
 → Commandes du jour : 20 confirmée(s) à l'instant (0 avertissement(s)) ; 20 au total {'confirmed': 20}
 ```
@@ -186,9 +186,10 @@ uv run python ../scripts/demo/load_demo.py demo_douala
   référentiel : rien à poser.
 - **Relancer la même commande** : toutes les lignes sont « inchangées » (commandes comprises, quel que soit
   leur statut : le ré-import ne crée jamais de doublon, lot L3) et aucune commande n'est reconfirmée.
-  **Les stocks dépôt du jeu sont en revanche ressaisis à chaque passage** : relancé après une pénurie, le
-  chargeur remet le stock de gasoil à 64 000 L (défaut L15-21 de
-  [`questions/l15-demo.md`](questions/l15-demo.md) ; voir J5).
+  Les stocks dépôt déjà renseignés pour le jour sont **laissés tels quels** (« 0 couple(s) saisis,
+  3 déjà renseigné(s) ») ; un stock qui diffère du jeu, par exemple après une pénurie, est signalé :
+  « stock du jour différent du jeu, conservé : SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L) »
+  (défaut L15-21 corrigé le 11/12 ; avant, le chargeur remettait le stock du jeu sans le dire).
 
 **À l'écran** (compte `admin@honowa.tech`)
 
@@ -398,20 +399,31 @@ Comparaison A / B (journée manuelle fabriquée → rejeu du moteur)
   verdict : Objectif atteint : le plan B parcourt 15,8 % de kilomètres en moins que le plan A (seuil : 10,0 %).
 ```
 
-Lancé **après une panne déclarée le même jour** (rejoué le 09/12 à la suite de J4), le rejeu n'a plus que
-3 camions (le camion en panne est indisponible pour la journée) : même kilométrage, même verdict,
-« B (calculé) : 105.9 km, 3 camion(s) ». La comparaison porte alors la réserve du lot L7 :
-`equal_resources` faux et « Comparaison à ressources inégales : le plan B a été calculé sans des
-ressources utilisées par le plan A (camion LT-403-AC). Le verdict est à lire avec cette réserve. », dans
-la réponse de `GET /comparison` et dans le PDF (« Réserve — … », avec le motif de la panne). **L'écran
-Comparaison ne l'affiche pas** (écart E8, §6) : la dire à l'oral, ou montrer le PDF.
+**Faire J5 sur un jour sans incident** : sur une base vide, avant J4, ou sur un autre jour
+(`--day 2027-01-19` par exemple). Le rejeu utilise les ressources et les stocks **du jour** au moment où il
+est lancé. Rejoué le 11/12 à la suite de J4, sur le même jour :
 
-Deux précautions quand J5 suit J4 sur la même base :
+```
+→ Stocks dépôt du 12/01/2027 : 0 couple(s) (dépôt, produit) saisis, 3 déjà renseigné(s) laissé(s) tel(s) quel(s)
+   stock du jour différent du jeu, conservé : SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L)
+…
+  A (manuel)  : 125.7 km, 4 camion(s), 7 tournée(s), 20/20 commande(s), 1 violation(s) bloquante(s)
+  B (calculé) : 95.3 km, 3 camion(s), 5 tournée(s), 19/20 commande(s), 0 violation(s) bloquante(s)
+  gain kilométrique : 30.4 km (24.2 %) pour un seuil de 10 %
+  verdict : Objectif atteint : le plan B parcourt 24,2 % de kilomètres en moins que le plan A (seuil : 10,0 %).
+```
 
-- `load_demo.py` **ressaisit les stocks dépôt du jeu** : le gasoil repasse de 38 000 L (pénurie) à
-  64 000 L, sans message (défaut L15-21). Sans effet sur la comparaison, mais un calcul lancé ensuite le
-  même jour ne verrait plus la pénurie. Pour une démo qui continue après J5, faire la comparaison sur un
-  autre jour (`--day`) ou ressaisir le stock à l'écran **Disponibilité du jour**.
+Avec le stock de la pénurie (38 000 L de gasoil), le plan A porte une violation RM-08 (43 000 L planifiés)
+et le rejeu laisse DLA10 non servie (`depot_stock`). Sans le camion en panne (LT-403-AC), le rejeu n'a
+que 3 camions ; l'API et le PDF portent la réserve du lot L7 (`equal_resources` faux, « Comparaison à
+ressources inégales : le plan B a été calculé sans des ressources utilisées par le plan A (camion
+LT-403-AC). Le verdict est à lire avec cette réserve. »), que **l'écran Comparaison n'affiche pas**
+(écart E8, §6). Enfin le verdict reste « Objectif atteint » alors que le critère « au moins autant de
+commandes servies » n'est pas respecté (`orders_served_ok` faux) : le verdict ne porte que sur le gain
+kilométrique, les trois critères sont détaillés à côté (question L15-25). Ce n'est pas la preuve A/B
+qu'on veut montrer. Avant le correctif de L15-21, le chargeur remettait en silence le stock du jeu, et le
+même enchaînement donnait 105,9 km, 20 / 20 et le seul avertissement « ressources inégales ».
+
 - Les commandes du jour ne sont plus réimportées par `--ab` seul, et ne seraient de toute façon pas
   dupliquées (ré-import sans doublon, L3) ; la journée de référence a ses propres commandes, qui n'entrent
   ni dans le résumé de la Journée (« 20 commandes ») ni dans le calcul du jour.
@@ -501,8 +513,8 @@ rouvert à l'écran ici).
 ## 4. Critères d'acceptation (spec §13)
 
 Tests : `backend/tests/e2e/test_acceptance.py` (un test par critère vérifiable automatiquement).
-Suite complète du back-end le 09/12/2026 (`uv run pytest`, tests lents compris) : **825 réussis, 1 ignoré**,
-aucun `xfail` (le défaut D8 est corrigé), en 5 min 47 s ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
+Suite complète du back-end le 11/12/2026 (`uv run pytest`, tests lents compris) : **826 réussis, 1 ignoré**,
+aucun `xfail` (le défaut D8 est corrigé), en 6 min 04 s ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
 1 `xfail`.)
 
 | # | Critère | Vérifié ici | Reste à vérifier ailleurs | Preuve |
@@ -613,7 +625,7 @@ et sa confirmation, onglet **Suivi de la journée B**.
   du jour, stock restant) et, une fois publié, apparaît au tableau de bord. Dans la journée perturbée de
   `demo_douala`, la flotte n'a plus de chargement disponible : la commande de l'arrêt sauté reste non
   servie (récit de J4, en attente de la décision du responsable).
-- **Rejouer `load_demo.py` après une pénurie** remet les stocks du jeu (défaut L15-21, voir J5).
+- **J5 après J4 le même jour** compare sous pénurie et sans le camion en panne : faire J5 sur un jour sans incident (voir J5).
 - **Chauffeur indisponible** (F6.2) : couvert par les tests du lot L10, pas rejoué dans les scénarios de
   bout en bout ni dans `run_day.py`.
 - **Données complétées** : cuves, régions, numéros de permis, transporteurs des jeux sont fabriqués par

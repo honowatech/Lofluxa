@@ -25,8 +25,9 @@ se font à l'écran (voir `docs/DEMO.md`).
    `--breakdown` : un camion tombe en panne après son premier arrêt ; le dispatcher choisit un
    remplaçant éligible → nouvelle version publiée, seuls les arrêts en attente sont transférés
    (RM-19), la tournée de remplacement est chargée puis livrée (F6.1) ;
-7. dispatcher — second calcul du jour pour les commandes de l'arrêt sauté : second plan publié,
-   exécuté à son tour ;
+7. dispatcher — second calcul du jour pour les commandes de l'arrêt sauté : publié et exécuté à son
+   tour s'il a des tournées ; sinon il reste brouillon et ses commandes sont listées non servies (dans la
+   journée perturbée de `demo_douala`, aucun camion n'a plus de chargement disponible) ;
 8. direction — tableau de bord du jour, journal des événements, statuts des commandes. ← fin de J4
 
 Il faut un worker Celery (ou `TOURNEO_CELERY_ALWAYS_EAGER=true` côté API) pour les calculs.

@@ -14,6 +14,7 @@ import export_fixture
 import load_demo
 import make_reference_day
 import pytest
+import run_day
 
 from app.core.enums import ImportKind
 from app.imports import columns
@@ -146,6 +147,29 @@ async def test_chargeur_rejouable_sans_doublons(api, db, tasks):
     assert len(await api.get_all("/stations", "manager")) == 12
     assert len(await api.get_all("/users", "admin")) == 5
     assert [p["id"] for p in await api.get_all("/plans", "manager", day=day)] == [plan["id"]]
+
+
+async def test_chargeur_rejoue_apres_une_penurie_conserve_le_stock_declare(api, db, tasks):
+    """Défaut L15-21 : relancé après une pénurie, le chargeur ne remet pas le stock du jeu. Le stock
+    déclaré par Supply est conservé et signalé ; seuls les couples non renseignés seraient saisis."""
+    first, plan = await published_day(api, db, tasks)
+    assert first.stocks_entered == 3 and first.stocks_kept == []
+    shortage = await run_day.declare_shortage(api, plan)
+    assert shortage["new_available_l"] == 38_000
+    day = first.day.isoformat()
+    history_before = await api.get_all("/availability/depot-stocks/history", "manager", day=day)
+
+    again = await load_demo.load_demo(api, "demo_douala", admin=ADMIN)
+    assert again.stocks_entered == 0
+    assert again.stocks_kept == ["SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L)"]
+    stocks = await api.get_all("/availability/depot-stocks", "manager", day=day)
+    assert {s["product_code"]: s["available_l"] for s in stocks} == {
+        "GASOIL": 38_000,
+        "PETROLE": 9_000,
+        "SUPER": 76_000,
+    }
+    history = await api.get_all("/availability/depot-stocks/history", "manager", day=day)
+    assert len(history) == len(history_before)  # aucune saisie du chargeur
 
 
 async def test_chargeur_a_une_autre_date(api):
