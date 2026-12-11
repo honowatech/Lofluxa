@@ -41,7 +41,6 @@ from app.core.settings_store import get_setting, load_params
 from app.core.time import local_midnight_utc, to_local, utcnow
 from app.events.models import Event
 from app.loading.models import Loading
-from app.planning import versions
 from app.planning.domain import CompartmentD
 from app.planning.models import Plan, Stop, Trip, TripCompartmentLoad
 from app.planning.violations.rules import compartment_accepts_product, compartment_accepts_volume
@@ -662,6 +661,9 @@ async def _lineage_origins(
     session: AsyncSession, trip: Trip
 ) -> tuple[list[Plan], Callable[[uuid.UUID], str]]:
     """Versions de la lignée de la tournée et identifiant d'origine de chaque tournée ou arrêt copié."""
+    # Import différé : `planning.versions` → `checking` → `mapping` → `availability.service` → ce module.
+    from app.planning import versions
+
     plan = trip.plan if "plan" in trip.__dict__ else await session.get(Plan, trip.plan_id)
     plans = await versions.lineage(session, plan)
     origins = await versions._origins(session, plans)  # correspondances journalisées des versions
