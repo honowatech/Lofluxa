@@ -160,7 +160,8 @@ export function mockEvents(): DayEvent[] {
       type_label: "Pénurie de produit",
       summary: "Gasoil au dépôt SCDP-DLA : 8 000 L disponibles, 2 tournées impactées",
       occurred_at: "2027-01-12T08:15:00Z",
-      created_at: "2027-01-12T08:15:00Z",
+      // Saisie après coup (L10 : heure de saisie distincte de l'heure de l'événement).
+      created_at: "2027-01-12T09:05:00Z",
       actor_name: "Hervé Mbah",
       payload: {},
     },

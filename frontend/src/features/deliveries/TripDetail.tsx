@@ -59,10 +59,13 @@ export function TripDetail({
   trip,
   planTrip,
   canWrite,
+  showPlan = false,
 }: {
   trip: TripSummary;
   planTrip: PlanTrip;
   canWrite: boolean;
+  /** Plusieurs plans publiés le même jour : l'en-tête rappelle le plan de la tournée. */
+  showPlan?: boolean;
 }) {
   const day = trip.day as IsoDate;
   const stops = [...planTrip.stops].sort((a, b) => a.seq - b.seq);
@@ -92,6 +95,7 @@ export function TripDetail({
           </h2>
           <p className="text-xs text-muted-foreground">
             {trip.driver_name ?? t.list.noDriver} · {trip.depot_name ?? trip.depot_code}
+            {showPlan && <span data-testid="trip-detail-plan"> · {t.list.plan(trip)}</span>}
           </p>
         </div>
         <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">

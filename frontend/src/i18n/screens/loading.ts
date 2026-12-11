@@ -1,4 +1,12 @@
 /** Textes de l'écran « loading » (vague 2). Seul le lot propriétaire de l'écran modifie ce fichier. */
+/** Plan d'une tournée (`GET /loadings`) : libellé d'affichage du serveur, comme le sélecteur de l'écran Plan. */
+type TripPlanRef = {
+  plan_version: number;
+  plan_label?: string | null;
+  plan_display_label?: string;
+  plan_is_current?: boolean;
+};
+
 export const loadingTexts = {
   subtitle: "Tournées du jour au dépôt : arrivée, chargement par compartiment, fiche et départ.",
   readOnly: "Lecture seule : la saisie du chargement est réservée aux rôles Fleet et Dispatcher.",
@@ -22,7 +30,12 @@ export const loadingTexts = {
         ? `${total} tournée${total > 1 ? "s" : ""}`
         : `${shown} sur ${total} tournée${total > 1 ? "s" : ""}`,
     trip: (seq: number) => `Tournée ${seq}`,
-    plan: (version: number, label: string | null) => (label ? `${label} (v${version})` : `Plan v${version}`),
+    plan: (trip: TripPlanRef) =>
+      trip.plan_display_label
+        ? `${trip.plan_display_label} · ${trip.plan_is_current ? "Publié, en vigueur" : "Publié"}`
+        : trip.plan_label
+          ? `${trip.plan_label} (v${trip.plan_version})`
+          : `Plan v${trip.plan_version}`,
     noDriver: "Chauffeur non affecté",
     start: "Arrivée prévue",
     depart: "Départ prévu",

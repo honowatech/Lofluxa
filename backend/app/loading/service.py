@@ -45,6 +45,7 @@ from app.loading.schemas import (
 )
 from app.orders import service as orders_service
 from app.orders.models import Order
+from app.planning import views
 from app.planning.models import ConstraintViolation, Plan, Stop, StopDelivery, Trip
 from app.referentials.models import Depot, Driver, Product, Station, Truck, TruckCompartment
 from app.users.models import User
@@ -287,8 +288,15 @@ async def loading_out(session: AsyncSession, ctx: TripContext) -> LoadingOut:
     )
 
 
-def trip_out(ctx: TripContext) -> TripLoadingOut:
+async def plan_labels(session: AsyncSession, plans: list[Plan]) -> dict[uuid.UUID, tuple[str, bool]]:
+    """Libellé d'affichage et « en vigueur » de chaque plan, calculés comme pour l'écran Plan (lot L5)."""
+    context = await views.plan_context(session, plans)
+    return {plan.id: (views.display_label(plan, context), plan.id in context.current) for plan in plans}
+
+
+def trip_out(ctx: TripContext, labels: dict[uuid.UUID, tuple[str, bool]] | None = None) -> TripLoadingOut:
     trip = ctx.trip
+    display, current = (labels or {}).get(ctx.plan.id, ("", False))
     summary = None
     if ctx.loading is not None:
         result = ctx.rm_13()
@@ -309,6 +317,8 @@ def trip_out(ctx: TripContext) -> TripLoadingOut:
         plan_id=trip.plan_id,
         plan_version=ctx.plan.version,
         plan_label=ctx.plan.label,
+        plan_display_label=display,
+        plan_is_current=current,
         day=ctx.plan.day.isoformat(),
         seq=trip.seq,
         status=trip.status,
@@ -611,7 +621,7 @@ async def change_trip_status(
             trip.actual_distance_m = payload.actual_distance_m
     trip.status = target
     await session.flush()
-    return trip_out(ctx)
+    return trip_out(ctx, await plan_labels(session, [ctx.plan]))
 
 
 # ── Livraisons (F7.4) ─────────────────────────────────────────────────────────
@@ -788,5 +798,7 @@ async def list_trip_loadings(
         .scalars()
         .all()
     )
-    items = [trip_out(await load_trip_context(session, trip_id)) for trip_id in ids]
+    contexts = [await load_trip_context(session, trip_id) for trip_id in ids]
+    labels = await plan_labels(session, list({ctx.plan.id: ctx.plan for ctx in contexts}.values()))
+    items = [trip_out(ctx, labels) for ctx in contexts]
     return Page[TripLoadingOut](items=items, total=total, limit=page.limit, offset=page.offset)

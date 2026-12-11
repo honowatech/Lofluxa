@@ -5036,6 +5036,18 @@ export interface components {
       plan_version: number;
       /** Plan Label */
       plan_label: string | null;
+      /**
+       * Plan Display Label
+       * @description Libellé d'affichage du plan de la tournée, comme dans le sélecteur de l'écran Plan (« Plan n° 2 du jour — version 1 ») : distingue deux plans publiés le même jour.
+       * @default
+       */
+      plan_display_label: string;
+      /**
+       * Plan Is Current
+       * @description Le plan de la tournée est la version en vigueur de sa lignée.
+       * @default false
+       */
+      plan_is_current: boolean;
       /** Day */
       day: string;
       /** Seq */

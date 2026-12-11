@@ -118,6 +118,8 @@ export function createDeliveryMocks(day: IsoDate): DeliveryMocks {
     plan_id: planId,
     plan_version: 1,
     plan_label: null,
+    plan_display_label: "Plan du jour — version 1",
+    plan_is_current: true,
     day,
     seq: item.seq,
     status: item.status,

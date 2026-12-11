@@ -117,7 +117,13 @@ export default function DeliveriesPage() {
             {!list.isLoading && trips.length > 0 && <EmptyState title={t.list.selectHint} />}
           </div>
         ) : selectedPlanTrip ? (
-          <TripDetail key={selected.id} trip={selected} planTrip={selectedPlanTrip} canWrite={canWrite} />
+          <TripDetail
+            key={selected.id}
+            trip={selected}
+            planTrip={selectedPlanTrip}
+            canWrite={canWrite}
+            showPlan={severalPlans}
+          />
         ) : (
           <div className="flex flex-1 items-center justify-center rounded-md border bg-card">
             {plans.error ? <ErrorState error={plans.error} onRetry={plans.refetch} /> : <LoadingState />}
@@ -162,8 +168,12 @@ function TripCard({
       </span>
       <span className="truncate text-xs text-muted-foreground">
         {trip.driver_name ?? t.list.noDriver} · {trip.depot_code}
-        {showPlan && ` · ${t.list.plan(trip.plan_version, trip.plan_label ?? null)}`}
       </span>
+      {showPlan && (
+        <span className="truncate text-xs font-medium" data-testid="trip-plan">
+          {t.list.plan(trip)}
+        </span>
+      )}
       <StopsProgress planTrip={planTrip} done={done} total={trip.stop_count} />
       <span className="flex items-center gap-2 text-xs">
         <span className="num text-muted-foreground">

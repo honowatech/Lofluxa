@@ -1,6 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
+import { API } from "@/mocks/handlers/helpers";
 import { server } from "@/mocks/server";
 import { loginAs, renderApp } from "@/test/utils";
 
@@ -184,5 +186,56 @@ describe("Suivi des livraisons — écran", () => {
   it("état vide quand aucun plan n'est publié ce jour", async () => {
     setup("dispatcher", "/suivi?day=2027-01-13");
     expect(await screen.findByText("Aucune tournée publiée ce jour")).toBeInTheDocument();
+  });
+
+  it("E3 : deux plans publiés en version 1 le même jour, chaque tournée nomme son plan (display_label)", async () => {
+    const mocks = createDeliveryMocks(DAY);
+    // Second plan du jour (reliquats) : sa tournée est aussi la « Tournée 1 », en version 1.
+    const otherPlanId = "00000000-0000-4000-8000-000000000901";
+    const [first, second] = mocks.trips;
+    Object.assign(first, {
+      plan_display_label: "Plan n° 1 du jour — version 1",
+      plan_is_current: true,
+    });
+    Object.assign(second, {
+      plan_id: otherPlanId,
+      seq: 1,
+      plan_display_label: "Plan n° 2 du jour — version 1",
+      plan_is_current: true,
+    });
+    // Doublures du second plan d'abord : elles passent avant celles de l'écran.
+    server.use(
+      http.get(`${API}/loadings`, () =>
+        HttpResponse.json({ items: [first, second], total: 2, limit: 200, offset: 0 }),
+      ),
+      http.get(`${API}/plans/${otherPlanId}`, () =>
+        HttpResponse.json({
+          ...mocks.plan,
+          id: otherPlanId,
+          trips: mocks.plan.trips
+            .filter((trip) => trip.id === second.id)
+            .map((trip) => ({ ...trip, seq: 1 })),
+        }),
+      ),
+      ...mocks.handlers,
+    );
+    loginAs("dispatcher");
+    renderApp(`/suivi?day=${DAY}`);
+    const list = await screen.findByRole("list", { name: "Tournées du plan publié" });
+    const labels = within(list)
+      .getAllByTestId("trip-plan")
+      .map((item) => item.textContent);
+    expect(labels).toEqual([
+      "Plan n° 1 du jour — version 1 · Publié, en vigueur",
+      "Plan n° 2 du jour — version 1 · Publié, en vigueur",
+    ]);
+    // L'en-tête de la tournée ouverte rappelle aussi son plan.
+    expect(await screen.findByTestId("trip-detail-plan")).toHaveTextContent("Plan n° 1 du jour — version 1");
+  });
+
+  it("un seul plan publié : pas de mention de plan sur les tournées", async () => {
+    setup("dispatcher");
+    const list = await screen.findByRole("list", { name: "Tournées du plan publié" });
+    expect(within(list).queryByTestId("trip-plan")).not.toBeInTheDocument();
   });
 });

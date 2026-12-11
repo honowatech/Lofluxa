@@ -133,6 +133,8 @@ export function createLoadingMocks(day: IsoDate): LoadingMocks {
     plan_id: planId,
     plan_version: 1,
     plan_label: null,
+    plan_display_label: "Plan du jour — version 1",
+    plan_is_current: true,
     day,
     seq: trip.seq,
     status: "planned",

@@ -125,6 +125,9 @@ export const dayTexts = {
     more: (n: number) =>
       n === 1 ? "1 événement plus ancien dans le journal" : `${n} événements plus anciens dans le journal`,
     by: (actor: string) => `par ${actor}`,
+    enteredAt: (time: string) => `· saisi à ${time}`,
+    enteredOn: (date: string, time: string) => `· saisi le ${date} à ${time}`,
+    enteredTitle: "Heure de saisie dans le journal, distincte de l'heure de l'événement",
   },
 
   alerts: {

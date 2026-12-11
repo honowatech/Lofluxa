@@ -114,6 +114,15 @@ class TripLoadingOut(BaseModel):
     plan_id: uuid.UUID
     plan_version: int
     plan_label: str | None
+    plan_display_label: str = Field(
+        default="",
+        description="Libellé d'affichage du plan de la tournée, comme dans le sélecteur de l'écran Plan "
+        "(« Plan n° 2 du jour — version 1 ») : distingue deux plans publiés le même jour.",
+    )
+    plan_is_current: bool = Field(
+        default=False,
+        description="Le plan de la tournée est la version en vigueur de sa lignée.",
+    )
     day: str
     seq: int
     status: TripStatus

@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { ErrorState, Skeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { fr } from "@/i18n/fr";
-import { formatLocalTime } from "@/lib/format";
+import { formatDate, formatLocalTime, todayLocal } from "@/lib/format";
 import { withDay } from "@/lib/useDay";
 
 import type { DayEvent } from "./api";
@@ -63,9 +63,7 @@ export function RecentEvents({
                 className="flex items-start gap-2 py-1.5 text-xs"
                 data-event-type={event.type}
               >
-                <span className="num w-10 shrink-0 text-muted-foreground">
-                  {formatLocalTime(event.occurred_at)}
-                </span>
+                <EventTime event={event} />
                 <Badge tone="neutral" className="shrink-0">
                   {event.type_label}
                 </Badge>
@@ -84,5 +82,31 @@ export function RecentEvents({
         </>
       )}
     </Card>
+  );
+}
+
+/**
+ * Heure de l'événement, suivie de l'heure de saisie quand elle diffère (à la minute), comme le Journal
+ * (lot L10 : « 08:10 · saisi à 09:05 », date en clair si la saisie est d'un autre jour).
+ */
+function EventTime({ event }: { event: DayEvent }) {
+  const occurredTime = formatLocalTime(event.occurred_at);
+  const occurredDay = todayLocal(new Date(event.occurred_at));
+  const enteredDay = event.created_at ? todayLocal(new Date(event.created_at)) : occurredDay;
+  const enteredTime = event.created_at ? formatLocalTime(event.created_at) : occurredTime;
+  const apart = enteredDay !== occurredDay || enteredTime !== occurredTime;
+  return (
+    <span className="flex min-w-10 shrink-0 flex-col whitespace-nowrap text-muted-foreground">
+      <time dateTime={event.occurred_at} className="num">
+        {occurredTime}
+      </time>
+      {apart && (
+        <span className="num text-[11px]" title={t.enteredTitle} data-testid="event-entered-at">
+          {enteredDay !== occurredDay
+            ? t.enteredOn(formatDate(event.created_at), enteredTime)
+            : t.enteredAt(enteredTime)}
+        </span>
+      )}
+    </span>
   );
 }

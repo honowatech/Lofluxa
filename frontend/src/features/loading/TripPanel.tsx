@@ -33,7 +33,16 @@ import { LoadingForm } from "./LoadingForm";
 
 const t = fr.screens.loading;
 
-export function TripPanel({ trip, canWrite }: { trip: TripLoading; canWrite: boolean }) {
+export function TripPanel({
+  trip,
+  canWrite,
+  showPlan = false,
+}: {
+  trip: TripLoading;
+  canWrite: boolean;
+  /** Plusieurs plans publiés le même jour : l'en-tête rappelle le plan de la tournée. */
+  showPlan?: boolean;
+}) {
   const plan = usePlan(trip.plan_id);
   const loading = useLoading(trip.id, trip.loading_recorded);
   const products = useProducts();
@@ -67,6 +76,7 @@ export function TripPanel({ trip, canWrite }: { trip: TripLoading; canWrite: boo
           </h2>
           <p className="text-xs text-muted-foreground">
             {trip.driver_name ?? t.list.noDriver} · {trip.depot_name ?? trip.depot_code}
+            {showPlan && <span data-testid="trip-panel-plan"> · {t.list.plan(trip)}</span>}
           </p>
         </div>
         <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">

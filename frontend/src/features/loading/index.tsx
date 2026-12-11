@@ -167,7 +167,7 @@ export default function LoadingPage() {
         </aside>
 
         {selected ? (
-          <TripPanel key={selected.id} trip={selected} canWrite={canWrite} />
+          <TripPanel key={selected.id} trip={selected} canWrite={canWrite} showPlan={severalPlans} />
         ) : (
           <div className="flex flex-1 items-center justify-center rounded-md border border-dashed">
             {!list.isLoading && trips.length > 0 && <EmptyState title={t.list.selectHint} />}
@@ -209,8 +209,12 @@ function TripCard({
       </span>
       <span className="truncate text-xs text-muted-foreground">
         {trip.driver_name ?? t.list.noDriver} · {trip.depot_code}
-        {showPlan && ` · ${t.list.plan(trip.plan_version, trip.plan_label ?? null)}`}
       </span>
+      {showPlan && (
+        <span className="truncate text-xs font-medium" data-testid="trip-plan">
+          {t.list.plan(trip)}
+        </span>
+      )}
       <span className="flex items-center gap-2 text-xs">
         <span>
           {t.list.depart} <span className="num font-medium">{formatLocalTime(trip.planned_depart_at)}</span>

@@ -1,4 +1,12 @@
 /** Textes de l'écran « deliveries » (vague 2). Seul le lot propriétaire de l'écran modifie ce fichier. */
+/** Plan d'une tournée (`GET /loadings`) : libellé d'affichage du serveur, comme le sélecteur de l'écran Plan. */
+type TripPlanRef = {
+  plan_version: number;
+  plan_label?: string | null;
+  plan_display_label?: string;
+  plan_is_current?: boolean;
+};
+
 export const deliveriesTexts = {
   subtitle:
     "Réalisations par tournée du plan publié : heures réelles, volumes livrés, arrêts sautés, clôture.",
@@ -12,7 +20,12 @@ export const deliveriesTexts = {
   list: {
     title: "Tournées du plan publié",
     trip: (seq: number) => `Tournée ${seq}`,
-    plan: (version: number, label: string | null) => (label ? `${label} (v${version})` : `Plan v${version}`),
+    plan: (trip: TripPlanRef) =>
+      trip.plan_display_label
+        ? `${trip.plan_display_label} · ${trip.plan_is_current ? "Publié, en vigueur" : "Publié"}`
+        : trip.plan_label
+          ? `${trip.plan_label} (v${trip.plan_version})`
+          : `Plan v${trip.plan_version}`,
     noDriver: "Chauffeur non affecté",
     progress: (done: number, total: number) => `${done} / ${total} arrêt${total > 1 ? "s" : ""}`,
     progressLabel: (done: number, total: number) =>

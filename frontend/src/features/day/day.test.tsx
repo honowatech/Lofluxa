@@ -138,7 +138,11 @@ describe("Journée — événements et liens", () => {
     expect(latest).toHaveTextContent("Pénurie de produit");
     expect(latest).toHaveTextContent("Gasoil au dépôt SCDP-DLA : 8 000 L disponibles, 2 tournées impactées");
     expect(latest).toHaveTextContent("par Hervé Mbah");
+    // Saisie après coup : l'heure de saisie suit celle de l'événement, comme au Journal.
+    expect(within(latest).getByTestId("event-entered-at")).toHaveTextContent("· saisi à 10:05");
     expect(older).toHaveTextContent("Plan v1 publié");
+    // Saisie à l'heure de l'événement : rien de plus.
+    expect(within(older).queryByTestId("event-entered-at")).not.toBeInTheDocument();
     expect(card).toHaveTextContent("7 événements plus anciens dans le journal");
     expect(within(card).getByRole("link", { name: /Ouvrir le journal/ })).toHaveAttribute(
       "href",
