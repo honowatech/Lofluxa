@@ -6,6 +6,7 @@ Tout nouveau fichier `models.py` d'un module doit être importé ici.
 from app.admin.models import Setting
 from app.audit.models import AuditLog
 from app.availability.models import DailyDepotStock, DailyResourceStatus, DailyTruckDriver
+from app.availability.periods import UnavailabilityPeriod
 from app.events.models import Event
 from app.imports.models import ImportBatch
 from app.loading.models import Loading, LoadingLine
@@ -58,6 +59,7 @@ __all__ = [
     "TripCompartmentLoad",
     "Truck",
     "TruckCompartment",
+    "UnavailabilityPeriod",
     "UnservedOrder",
     "User",
 ]

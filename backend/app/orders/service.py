@@ -26,6 +26,9 @@ Journée de référence (F8.1) : `not_reference_order()` — condition SQL à aj
 commandes « à exploiter » (les commandes importées avec une journée de référence n'en sont pas) ;
 `await reference_order_ids(session, orders)` ; volumes livrés : `await delivered_volumes(session, ids)`.
 
+Commandes à replanifier (RJ-04, lot V5) : `await orders_to_replan(session, day)` → `[ReplanCandidate]` ;
+`await replan_order(session, order, day)` reconfirme une commande sur une nouvelle date (voir plus bas).
+
 Contrôle F3.4 : `await check_tank_capacity(session, station_id, product_id, requested_l)` ;
 avertissements à afficher en lecture : `await order_warnings(session, orders)`
 → {order_id: [{code, message}]}.
@@ -34,14 +37,15 @@ avertissements à afficher en lecture : `await order_warnings(session, orders)`
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.core.enums import ImportKind, OrderStatus, PlanKind, PlanStatus, StopStatus
-from app.core.errors import ConflictError, NotFoundError
+from app.core.enums import ImportKind, OrderPriority, OrderStatus, PlanKind, PlanStatus, StopStatus
+from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.imports.models import ImportBatch
 from app.orders.models import Order
 from app.planning.models import Plan, Stop, StopDelivery, Trip
@@ -334,3 +338,144 @@ async def delivered_volumes(session: AsyncSession, order_ids: Iterable[uuid.UUID
         .group_by(StopDelivery.order_id)
     )
     return {order_id: float(total) for order_id, total in rows.all()}
+
+
+# --- RJ-04 : commandes à replanifier (lot V5) ------------------------------------------------
+#
+# Une commande non servie, reportée ou au reliquat non livré d'un jour antérieur reste à servir.
+# Elle est proposée « à replanifier » les jours suivants, avec sa date d'origine et son ancienneté,
+# jusqu'à ce que le dispatcher la reconfirme sur une nouvelle date.
+#
+# Replanifier = déplacer la commande elle-même (`day` ← nouvelle date, `origin_day` ← date d'origine,
+# statut `confirmed`), sans la dupliquer : le reliquat RM-16 du lot L5 (`planning.service._remainders`,
+# demandé − déjà planifié dans les plans publiés, toutes dates confondues) s'applique donc tel quel, et
+# seul ce qui n'a pas été livré est replanifié. La priorité (urgente) est conservée.
+#
+# Statuts concernés : `confirmed` (jamais planifiée, retirée d'un plan, arrêt sauté ou livraison
+# partielle) et `postponed` (report RM-15 / F6.3). Pour une commande reportée, la replanification est la
+# seule sortie du statut `postponed`, qui reste final pour la machine à états (F3.3).
+
+REPLAN_FROM = frozenset({S.CONFIRMED, S.POSTPONED})
+_EPSILON_L = 0.5
+
+REPLAN_REASON_FR = {
+    "not_served": "Non servie",
+    "postponed": "Reportée",
+    "remainder": "Reliquat non livré",
+}
+
+
+@dataclass(slots=True)
+class ReplanCandidate:
+    order: Order
+    origin_day: date
+    age_days: int  # jours écoulés depuis la date d'origine
+    reason: str  # not_served | postponed | remainder
+    remaining_l: float  # volume restant à servir
+    delivered_l: float
+
+    @property
+    def reason_label(self) -> str:
+        return REPLAN_REASON_FR[self.reason]
+
+
+async def _remaining(session: AsyncSession, orders: list[Order]) -> dict[uuid.UUID, float]:
+    """Reste à servir par commande (RM-16, calcul du lot L5), y compris pour une commande reportée."""
+    from app.planning import service as planning_service  # import local : planning dépend des commandes
+
+    return await planning_service.order_remainders(session, [o.id for o in orders])
+
+
+def replan_reason(order: Order, delivered_l: float) -> str:
+    if order.status == S.POSTPONED:
+        return "postponed"
+    return "remainder" if delivered_l > _EPSILON_L else "not_served"
+
+
+async def orders_to_replan(session: AsyncSession, day: date) -> list[ReplanCandidate]:
+    """Commandes de jours antérieurs à `day` encore à servir (RJ-04), urgentes d'abord, puis les plus
+    anciennes. Les commandes d'une journée de référence (F8.1) n'en sont jamais."""
+    orders = list(
+        (
+            await session.execute(
+                select(Order).where(Order.day < day, Order.status.in_(REPLAN_FROM), not_reference_order())
+            )
+        ).scalars()
+    )
+    if not orders:
+        return []
+    remaining = await _remaining(session, orders)
+    delivered = await delivered_volumes(session, [o.id for o in orders])
+    candidates = []
+    for order in orders:
+        left = min(remaining.get(order.id, float(order.requested_l)), float(order.requested_l))
+        if left <= _EPSILON_L:
+            continue
+        done = delivered.get(order.id, 0.0)
+        candidates.append(
+            ReplanCandidate(
+                order=order,
+                origin_day=order.first_day,
+                age_days=(day - order.first_day).days,
+                reason=replan_reason(order, done),
+                remaining_l=round(left, 2),
+                delivered_l=round(done, 2),
+            )
+        )
+    candidates.sort(
+        key=lambda c: (c.order.priority != OrderPriority.URGENT, c.origin_day, c.order.day, str(c.order.id))
+    )
+    return candidates
+
+
+async def replan_order(session: AsyncSession, order: Order, day: date) -> bool:
+    """Reconfirme `order` sur la date `day` (RJ-04). Renvoie True si la commande a changé.
+
+    Refus (`AppError`, rien n'est modifié) : commande d'une journée de référence, statut autre que
+    `confirmed` / `postponed`, nouvelle date antérieure à sa date actuelle, rien à servir, ou volume
+    refusé par le contrôle F3.4 (une commande reportée depuis un brouillon n'a jamais été contrôlée).
+    Une commande déjà confirmée sur `day` est laissée telle quelle (idempotent)."""
+    if await reference_order_ids(session, [order]):
+        raise ConflictError(
+            "Une commande d'une journée de référence ne se replanifie pas.",
+            code="order_reference",
+            details=[{"order_id": str(order.id)}],
+        )
+    if order.status not in REPLAN_FROM:
+        raise ConflictError(
+            f"Une commande « {STATUS_FR[order.status]} » ne peut pas être replanifiée : seules les "
+            "commandes confirmées non servies et les commandes reportées le peuvent.",
+            code="order_not_replannable",
+            details=[{"order_id": str(order.id), "status": order.status.value}],
+        )
+    if day < order.day:
+        raise ValidationAppError(
+            f"La nouvelle date ({day:%d/%m/%Y}) précède la date actuelle de la commande "
+            f"({order.day:%d/%m/%Y}).",
+            code="replan_day_before_order_day",
+            details=[{"order_id": str(order.id), "field": "day", "message": "Date antérieure."}],
+        )
+    if order.status == S.CONFIRMED and order.day == day:
+        return False
+    left = (await _remaining(session, [order])).get(order.id, float(order.requested_l))
+    if left <= _EPSILON_L:
+        raise ConflictError(
+            "Rien à replanifier : tout le volume de la commande est déjà planifié ou livré.",
+            code="nothing_to_replan",
+            details=[{"order_id": str(order.id)}],
+        )
+    if order.status == S.POSTPONED:
+        check = await check_tank_capacity(session, order.station_id, order.product_id, order.requested_l)
+        if check.blocking:
+            raise ValidationAppError(
+                check.blocking,
+                code="order_exceeds_tank_capacity",
+                details=[{"order_id": str(order.id), "field": "requested_l", "max_l": check.max_l}],
+            )
+    if order.day != day and order.origin_day is None:
+        order.origin_day = order.day
+    order.day = day
+    # Seule sortie du statut `postponed` (voir l'en-tête de la section) ; `confirmed` reste `confirmed`.
+    order.status = S.CONFIRMED
+    await session.flush()
+    return True

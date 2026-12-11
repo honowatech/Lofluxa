@@ -9,6 +9,9 @@ Fonctions réutilisables par les autres lots (lecture seule, aucune ne valide la
         `driver_unavailable_reason`) et affectation chauffeur ↔ camion effective.
         `DayResources.trucks` / `.drivers` : listes de `TruckDay` / `DriverDay` ;
         `.assignments` : {driver_id: truck_id}.
+        Le statut du jour combine les saisies du jour et les périodes d'indisponibilité (RJ-02, lot V5,
+        règle dans `app/availability/periods.py`) : la saisie du jour l'emporte, sinon une période
+        qui recouvre la journée rend la ressource indisponible.
     await current_depot_stocks(session, day) -> {(depot_id, product_id): DailyDepotStock}
         Saisie qui fait foi (la plus récente) pour chaque couple renseigné ; couple absent =
         stock non renseigné (RM-08 : avertissement). Une saisie effacée compte comme absente.
@@ -28,6 +31,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.availability import periods as availability_periods
 from app.availability.models import DailyDepotStock, DailyResourceStatus, DailyTruckDriver
 from app.core.time import utcnow
 from app.planning.domain import DriverD, TruckD
@@ -50,6 +54,9 @@ class TruckDay:
     block_reason: str | None  # RM-04 ; None = affectable
     driver: Driver | None = None
     assignment_source: str | None = None  # "daily" | "default"
+    # RJ-02 : origine du statut du jour ("daily" saisie du jour, "period" période) et période en cours.
+    day_source: str | None = None
+    period: "availability_periods.UnavailabilityPeriod | None" = None
 
     @property
     def assignable(self) -> bool:
@@ -67,6 +74,8 @@ class DriverDay:
     default_truck: Truck | None = None
     truck: Truck | None = None
     assignment_source: str | None = None  # "daily" | "default"
+    day_source: str | None = None  # RJ-02, voir TruckDay
+    period: "availability_periods.UnavailabilityPeriod | None" = None
 
     @property
     def assignable(self) -> bool:
@@ -138,6 +147,7 @@ async def load_day_resources(session: AsyncSession, day: date) -> DayResources:
         .scalars()
         .all()
     )
+    covering = await availability_periods.periods_covering_day(session, day)
     truck_marks = {m.truck_id: m for m in marks if m.truck_id is not None}
     driver_marks = {m.driver_id: m for m in marks if m.driver_id is not None}
     daily = (
@@ -147,29 +157,39 @@ async def load_day_resources(session: AsyncSession, day: date) -> DayResources:
     truck_days: dict[uuid.UUID, TruckDay] = {}
     for truck in trucks:
         mark = truck_marks.get(truck.id)
-        available_today = mark.available if mark else True
+        status = availability_periods.combine_day_status(
+            mark.available if mark else None, mark.reason if mark else None, covering.get(("truck", truck.id))
+        )
         truck_days[truck.id] = TruckDay(
             truck=truck,
             carrier_name=carriers.get(truck.carrier_id),
-            available_today=available_today,
-            day_reason=mark.reason if mark and not mark.available else None,
-            block_reason=truck_block_reason(truck_domain(truck, available_today)),
+            available_today=status.available,
+            day_reason=status.reason,
+            block_reason=truck_block_reason(truck_domain(truck, status.available)),
+            day_source=status.source,
+            period=status.period,
         )
 
     driver_days: dict[uuid.UUID, DriverDay] = {}
     for driver in drivers:
         mark = driver_marks.get(driver.id)
-        available_today = mark.available if mark else True
-        domain = driver_domain(driver, available_today)
+        status = availability_periods.combine_day_status(
+            mark.available if mark else None,
+            mark.reason if mark else None,
+            covering.get(("driver", driver.id)),
+        )
+        domain = driver_domain(driver, status.available)
         default_truck = truck_days.get(driver.default_truck_id)
         driver_days[driver.id] = DriverDay(
             driver=driver,
             carrier_name=carriers.get(driver.carrier_id),
-            available_today=available_today,
-            day_reason=mark.reason if mark and not mark.available else None,
+            available_today=status.available,
+            day_reason=status.reason,
             block_reason=driver_unavailable_reason(domain, day),
             rm03_reason=driver_block_reason(domain, day),
             default_truck=default_truck.truck if default_truck else None,
+            day_source=status.source,
+            period=status.period,
         )
 
     def _link(driver_day: DriverDay, truck_day: TruckDay, source: str) -> None:

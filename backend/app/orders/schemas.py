@@ -6,7 +6,7 @@ horodatages ISO 8601 en UTC (`…Z`), dates `YYYY-MM-DD`.
 
 import uuid
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, Field, PlainSerializer, model_validator
 
@@ -100,6 +100,8 @@ class OrderOut(BaseModel):
     planned_l: float | None = None
     delivered_l: float | None = None
     remaining_l: float | None = None
+    # RJ-04 (lot V5) : jour d'origine d'une commande replanifiée sur une autre date ; nul sinon.
+    origin_day: date | None = None
     # Avertissements F3.4, calculés à chaque lecture pour les commandes `draft` et `confirmed` :
     # `tank_unknown` (cuve non renseignée), `exceeds_tank_capacity` (confirmation impossible).
     warnings: list[OrderWarning] = []
@@ -124,5 +126,34 @@ class BulkConfirmItem(BaseModel):
 
 class BulkConfirmOut(BaseModel):
     confirmed: int
+    failed: int
+    results: list[BulkConfirmItem]
+
+
+# --- RJ-04 : commandes à replanifier (lot V5) ------------------------------------------------
+
+ReplanReason = Literal["not_served", "postponed", "remainder"]
+
+
+class OrderToReplanOut(OrderOut):
+    """Commande d'un jour antérieur encore à servir. `origin_day` est toujours renseigné ici (jour
+    d'origine, celui de la commande si elle n'a jamais été replanifiée) ; `remaining_l` = volume restant
+    à servir (y compris pour une commande reportée)."""
+
+    age_days: int  # jours écoulés depuis `origin_day` jusqu'au jour consulté
+    reason: ReplanReason  # non servie, reportée, reliquat non livré
+    reason_label: str
+
+
+class ReplanIn(BaseModel):
+    order_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    day: date = Field(description="Nouvelle date de livraison")
+
+
+class ReplanOut(BaseModel):
+    """Résultat par commande, comme la confirmation en masse : une refusée n'empêche pas les autres."""
+
+    day: date
+    replanned: int
     failed: int
     results: list[BulkConfirmItem]
