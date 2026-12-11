@@ -49,7 +49,9 @@ describe("Journal — panne à quatre options (RP-01 à RP-05)", () => {
     expect(reload).toHaveTextContent("2 arrêts touchés");
     expect(reload).toHaveTextContent(/C1 SUPER 9.000 L \(reste en transit\)/);
     expect(within(options).getByTestId("option-repair_on_site")).toHaveTextContent("RM-10");
-    expect(within(dialog).getByTestId("breakdown-location")).toHaveTextContent("Lieu retenu : 4,0500, 9,7000");
+    expect(within(dialog).getByTestId("breakdown-location")).toHaveTextContent(
+      "Lieu retenu : 4,0500, 9,7000",
+    );
     const query = breakdown.state.optionQueries.at(-1);
     expect(query).toMatchObject({
       trip_id: SAMPLE_TRIP_IDS[0],
