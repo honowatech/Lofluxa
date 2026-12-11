@@ -176,6 +176,25 @@ describe("Journal des événements — fil de la journée", () => {
     // Les événements du jour J n'affichent que l'heure.
     expect(within(list[1]).queryByText(/\/2027/)).not.toBeInTheDocument();
   });
+
+  it("heure de saisie affichée quand elle diffère de l'heure de l'événement", async () => {
+    const [first, second] = scenario.events;
+    // Panne constatée à 08:10, saisie à 09:05 (heures de Douala) ; l'autre saisie est immédiate.
+    scenario.events[0] = {
+      ...first,
+      occurred_at: "2027-01-12T07:10:00Z",
+      created_at: "2027-01-12T08:05:00Z",
+    };
+    scenario.events[1] = { ...second, created_at: second.occurred_at };
+    loginAs("dispatcher");
+    renderApp(ROUTE);
+    const list = await rows();
+    const late = list.find((row) => within(row).queryByText("08:10"));
+    expect(late).toBeDefined();
+    expect(within(late!).getByTestId("event-entered-at")).toHaveTextContent("· saisi à 09:05");
+    // Une seule ligne saisie après coup : l'heure de saisie n'apparaît nulle part ailleurs.
+    expect(list.filter((row) => within(row).queryByTestId("event-entered-at"))).toHaveLength(1);
+  });
 });
 
 async function openAssistant(user: ReturnType<typeof renderApp>["user"]) {

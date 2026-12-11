@@ -34,6 +34,9 @@ export const eventsTexts = {
 
   feed: {
     otherDay: (date: string) => `Événement daté du ${date}, hors du jour affiché`,
+    enteredAt: (time: string) => `· saisi à ${time}`,
+    enteredOn: (date: string, time: string) => `· saisi le ${date} à ${time}`,
+    enteredTitle: "Heure de saisie dans le journal, distincte de l'heure de l'événement",
     by: (name: string) => `par ${name}`,
     system: "Système",
     trip: (seq: number | null | undefined, plate: string | null | undefined) =>

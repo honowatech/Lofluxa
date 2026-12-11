@@ -82,7 +82,10 @@ class EventOut(BaseModel):
     type_label: str
     action: str | None = None
     summary: str
-    occurred_at: UtcDatetime
+    occurred_at: UtcDatetime = Field(description="Heure de l'événement (ordre du journal).")
+    created_at: UtcDatetime = Field(
+        description="Heure de saisie : diffère de `occurred_at` pour un événement déclaré après coup."
+    )
     actor_id: uuid.UUID | None = None
     actor_name: str | None = None
     plan_id: uuid.UUID | None = None
