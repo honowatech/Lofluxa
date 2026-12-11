@@ -37,6 +37,7 @@ from app.availability.service import (
     latest_depot_stock_entries,
     load_day_resources,
     record_depot_stock,
+    registry_depot_stocks,
     truck_domain,
 )
 from app.core.deps import CurrentUser, Page, PageDep, PageParams, SessionDep, require_roles
@@ -103,9 +104,11 @@ async def _current_stock_rows(
     current = await latest_depot_stock_entries(session, day)  # effacements compris
     counts = await depot_stock_counts(session, day)
     names = await _user_names(session, {entry.entered_by for entry in current.values()})
+    registry = await registry_depot_stocks(session, day)  # addendum V2 : trois stocks du registre
     rows = []
     for depot, product in pairs:
         entry = current.get((depot.id, product.id))
+        view = registry.get((depot.id, product.id))
         rows.append(
             DepotStockOut(
                 id=entry.id if entry else None,
@@ -121,9 +124,18 @@ async def _current_stock_rows(
                 entered_by=entry.entered_by if entry else None,
                 entered_by_name=names.get(entry.entered_by) if entry else None,
                 history_count=counts.get((depot.id, product.id), 0),
+                movable_l=_f(view.movable_l) if view else None,
+                in_transit_l=float(view.in_transit_l) if view else 0.0,
+                real_l=_f(view.real_l) if view else None,
+                last_count_variance_l=_f(view.last_count_variance_l) if view else None,
+                planned_receipts_l=float(view.planned_receipts_l) if view else 0.0,
             )
         )
     return rows
+
+
+def _f(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
 
 
 @router.get("/availability/depot-stocks", response_model=Page[DepotStockOut])
@@ -207,7 +219,10 @@ async def put_depot_stocks(
 ) -> list[DepotStockOut]:
     """Saisie Supply. Chaque valeur modifiée ajoute une ligne horodatée et signée ; les saisies
     précédentes sont conservées. `available_l: null` efface la saisie : le stock redevient
-    « non renseigné » (l'historique garde la trace). Renvoie la valeur courante des couples saisis."""
+    « non renseigné » (l'historique garde la trace). Renvoie la valeur courante des couples saisis.
+
+    Addendum V2 : chaque valeur saisie est un inventaire du déplaçable (RS-01), constaté à `occurred_at`
+    (défaut : maintenant), avec son écart (RS-02). Jamais refusée parce qu'inférieure au chargé (RS-08)."""
     keys = [(item.depot_id, item.product_id) for item in payload.items]
     if len(set(keys)) != len(keys):
         raise ValidationAppError("Le même couple (dépôt, produit) figure plusieurs fois dans la saisie.")
@@ -226,8 +241,16 @@ async def put_depot_stocks(
         previous = current.get((depot.id, product.id))  # None : jamais saisi, ou saisie effacée
         if value == (Decimal(previous.available_l) if previous is not None else None):
             continue  # valeur inchangée : pas de ligne d'historique supplémentaire
+        if item.occurred_at is not None and item.occurred_at.tzinfo is None:
+            raise ValidationAppError("L'heure de l'inventaire doit porter un fuseau (UTC).")
         await record_depot_stock(
-            session, depot_id=depot.id, product_id=product.id, day=day, available_l=value, user_id=user.id
+            session,
+            depot_id=depot.id,
+            product_id=product.id,
+            day=day,
+            available_l=value,
+            user_id=user.id,
+            occurred_at=item.occurred_at,
         )
     return await _current_stock_rows(session, day, pairs)
 

@@ -30,6 +30,10 @@ export const eventsTexts = {
     replan: "Recalcul",
     loading_recorded: "Chargement",
     delivery_recorded: "Livraison",
+    stock_count: "Inventaire de stock",
+    stock_receipt: "Réception au dépôt",
+    on_board_outcome: "Issue du produit à bord",
+    truck_repaired: "Remise en service",
   },
 
   feed: {

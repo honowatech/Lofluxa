@@ -1,5 +1,6 @@
 /** Écran 6 — Journal des événements : fil horodaté de la journée, assistant de réaffectation, pénurie produit. */
 import {
+  ArrowLeftRight,
   ClipboardCheck,
   Droplets,
   Fuel,
@@ -10,6 +11,8 @@ import {
   Send,
   Truck,
   UserX,
+  Warehouse,
+  Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -44,6 +47,11 @@ const TYPE_STYLE: Record<EventType, { icon: LucideIcon; tone: Tone }> = {
   replan: { icon: RefreshCw, tone: "info" },
   loading_recorded: { icon: Fuel, tone: "primary" },
   delivery_recorded: { icon: PackageCheck, tone: "primary" },
+  // Addendum V2 (styles provisoires, à affiner par le lot V6).
+  stock_count: { icon: ClipboardCheck, tone: "info" },
+  stock_receipt: { icon: Warehouse, tone: "info" },
+  on_board_outcome: { icon: ArrowLeftRight, tone: "warning" },
+  truck_repaired: { icon: Wrench, tone: "success" },
 };
 const FALLBACK_STYLE = { icon: ClipboardCheck, tone: "neutral" as Tone };
 const SHORTAGE_TONE: Record<ShortageStatus, Tone> = {

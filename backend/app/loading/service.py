@@ -48,6 +48,7 @@ from app.orders.models import Order
 from app.planning import views
 from app.planning.models import ConstraintViolation, Plan, Stop, StopDelivery, Trip
 from app.referentials.models import Depot, Driver, Product, Station, Truck, TruckCompartment
+from app.stock import service as stock_service
 from app.users.models import User
 
 # Machine à états des tournées (F7.4) : uniquement un pas en avant.
@@ -517,6 +518,9 @@ async def record_loading(
     loading.entered_by = user.id
     loading.lines = lines  # les anciennes lignes sont supprimées (delete-orphan)
     await session.flush()
+    # Registre de stock (addendum V2, lot V1) : un mouvement `loading` par ligne ; une ressaisie annule et
+    # remplace les mouvements du bon précédent (RS-04, RS-05).
+    await stock_service.sync_loading(session, ctx.trip, loading)
 
     result = await _sync_rm_13(session, ctx)
     session.add(
@@ -746,6 +750,9 @@ async def record_delivery(
             assigned.add(delivery.order_id)
         await session.flush()
         await _settle_orders(session, ctx, orders)
+    # Registre de stock (addendum V2, lot V1) : mouvements `delivery` de l'arrêt ; une ressaisie ou un arrêt
+    # sauté annule et remplace les précédents (RS-05).
+    await stock_service.sync_delivery(session, ctx.trip, stop)
 
     station = ctx.stations.get(stop.station_id)
     session.add(

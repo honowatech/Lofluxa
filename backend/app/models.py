@@ -30,6 +30,7 @@ from app.referentials.models import (
     Truck,
     TruckCompartment,
 )
+from app.stock.models import StockMovement
 from app.users.models import User
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "Setting",
     "Station",
     "StationTank",
+    "StockMovement",
     "Stop",
     "StopDelivery",
     "Trip",

@@ -12,8 +12,16 @@ Fonctions réutilisables par les autres lots (lecture seule, aucune ne valide la
     await current_depot_stocks(session, day) -> {(depot_id, product_id): DailyDepotStock}
         Saisie qui fait foi (la plus récente) pour chaque couple renseigné ; couple absent =
         stock non renseigné (RM-08 : avertissement). Une saisie effacée compte comme absente.
-    await record_depot_stock(session, depot_id=…, product_id=…, day=…, available_l=…, user_id=…)
-        Nouvelle saisie de stock (ex. pénurie F6.3) : ajoute une ligne, n'écrase jamais.
+    await record_depot_stock(session, depot_id=…, product_id=…, day=…, available_l=…, user_id=…,
+                             occurred_at=None)
+        Nouvelle saisie de stock (ex. pénurie F6.3) : ajoute une ligne, n'écrase jamais, et enregistre
+        l'inventaire correspondant au registre des mouvements (addendum V2, RS-01).
+    await registry_depot_stocks(session, day) -> {(depot_id, product_id): DepotStockView}
+        Trois stocks du registre (déplaçable, en transit, réel) à la fin du jour J.
+
+Addendum V2 : le registre des mouvements (`app/stock`) est la source de vérité du stock ; les saisies de
+`daily_depot_stocks` restent écrites et lisibles pour compatibilité. Une saisie n'est jamais refusée parce
+qu'elle est inférieure au produit déjà chargé (RS-08).
 
 Affectation effective du jour (F2.4) : une ligne `daily_truck_drivers` fait foi ; sans ligne, le
 chauffeur reprend son camion habituel (`drivers.default_truck_id`) si aucun autre chauffeur ne l'a
@@ -22,14 +30,14 @@ pris pour la journée. Un camion a au plus un chauffeur par jour, et inversement
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.availability.models import DailyDepotStock, DailyResourceStatus, DailyTruckDriver
-from app.core.time import utcnow
+from app.core.time import local_midnight_utc, utcnow
 from app.planning.domain import DriverD, TruckD
 from app.planning.violations.eligibility import (
     driver_block_reason,
@@ -37,6 +45,7 @@ from app.planning.violations.eligibility import (
     truck_block_reason,
 )
 from app.referentials.models import Carrier, Driver, Truck
+from app.stock import service as stock_service
 
 # --- Camions et chauffeurs -------------------------------------------------------------------
 
@@ -241,17 +250,39 @@ async def record_depot_stock(
     day: date,
     available_l: Decimal | float | None,
     user_id: uuid.UUID | None,
+    occurred_at: datetime | None = None,
 ) -> DailyDepotStock:
     """Ajoute une saisie de stock (F2.1). Les saisies précédentes sont conservées ; la plus
-    récente fait foi. `available_l=None` efface la saisie : le stock redevient « non renseigné »."""
+    récente fait foi. `available_l=None` efface la saisie : le stock redevient « non renseigné ».
+
+    Addendum V2 : une valeur saisie est aussi un inventaire du déplaçable au registre (RS-01), constaté à
+    `occurred_at` (défaut : l'heure de saisie). Un effacement n'a pas d'équivalent au registre (V1-1)."""
+    entered_at = utcnow()
     entry = DailyDepotStock(
         depot_id=depot_id,
         product_id=product_id,
         day=day,
         available_l=None if available_l is None else Decimal(str(available_l)),
-        entered_at=utcnow(),
+        entered_at=entered_at,
         entered_by=user_id,
     )
     session.add(entry)
     await session.flush()
+    if entry.available_l is not None:
+        await stock_service.record_count(
+            session, depot_id, product_id, entry.available_l, occurred_at or entered_at
+        )
     return entry
+
+
+def end_of_day(day: date) -> datetime:
+    """Dernier instant du jour J (heure de Douala), en UTC."""
+    return local_midnight_utc(day + timedelta(days=1)) - timedelta(microseconds=1)
+
+
+async def registry_depot_stocks(
+    session: AsyncSession, day: date
+) -> dict[tuple[uuid.UUID, uuid.UUID], stock_service.DepotStockView]:
+    """Trois stocks du registre (addendum V2) par (dépôt, produit), à la fin du jour J."""
+    views = await stock_service.depot_stocks(session, end_of_day(day))
+    return {(view.depot_id, view.product_id): view for view in views}

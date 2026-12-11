@@ -47,6 +47,10 @@ const TONES = {
     replan: "info",
     loading_recorded: "primary",
     delivery_recorded: "primary",
+    stock_count: "info",
+    stock_receipt: "info",
+    on_board_outcome: "warning",
+    truck_repaired: "success",
   },
 } as const satisfies Record<string, Record<string, Tone>>;
 

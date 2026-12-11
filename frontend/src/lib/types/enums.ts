@@ -89,5 +89,10 @@ export const EVENT_TYPES = [
   "replan",
   "loading_recorded",
   "delivery_recorded",
+  // Addendum V2 (socle) : inventaire, réception, issue du produit à bord, remise en service.
+  "stock_count",
+  "stock_receipt",
+  "on_board_outcome",
+  "truck_repaired",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];

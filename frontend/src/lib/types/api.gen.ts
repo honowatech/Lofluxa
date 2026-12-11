@@ -203,6 +203,9 @@ export interface paths {
      * @description Saisie Supply. Chaque valeur modifiée ajoute une ligne horodatée et signée ; les saisies
      *     précédentes sont conservées. `available_l: null` efface la saisie : le stock redevient
      *     « non renseigné » (l'historique garde la trace). Renvoie la valeur courante des couples saisis.
+     *
+     *     Addendum V2 : chaque valeur saisie est un inventaire du déplaçable (RS-01), constaté à `occurred_at`
+     *     (défaut : maintenant), avec son écart (RS-02). Jamais refusée parce qu'inférieure au chargé (RS-08).
      */
     put: operations["put_depot_stocks_api_v1_availability_depot_stocks_put"];
     post?: never;
@@ -1510,6 +1513,149 @@ export interface paths {
     patch: operations["update_driver_api_v1_drivers__driver_id__patch"];
     trace?: never;
   };
+  "/api/v1/stock/depots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Depot Stocks
+     * @description Trois stocks par (dépôt, produit) ayant au moins un mouvement, à `at` (défaut : maintenant).
+     */
+    get: operations["list_depot_stocks_api_v1_stock_depots_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/movements": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Movements
+     * @description Registre des mouvements, du plus récent au plus ancien. `depot_id` : dépôt concerné (inventaire,
+     *     réception, chargement, retour) ou dépôt d'origine du produit en transit ; `truck_id` : camion émetteur
+     *     ou destinataire ; `from` / `to` : bornes incluses sur `occurred_at`.
+     */
+    get: operations["list_movements_api_v1_stock_movements_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/counts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Count
+     * @description Inventaire du stock déplaçable (RS-01) ; renvoie l'écart d'inventaire (RS-02). Jamais refusé parce que
+     *     la valeur est inférieure au produit déjà chargé (RS-08).
+     */
+    post: operations["post_count_api_v1_stock_counts_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/receipts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Receipt
+     * @description Réception prévue (RS-03) : compte dans les projections à partir de `expected_at`.
+     */
+    post: operations["post_receipt_api_v1_stock_receipts_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/receipts/{movement_id}/confirm": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm Receipt
+     * @description Confirmation d'une réception prévue avec le volume réel : elle entre dans le déplaçable (RS-03).
+     */
+    post: operations["confirm_receipt_api_v1_stock_receipts__movement_id__confirm_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/movements/{movement_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel Movement
+     * @description Annulation d'un mouvement (RS-05) : renvoie le mouvement `adjustment` créé.
+     */
+    post: operations["cancel_movement_api_v1_stock_movements__movement_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/stock/on-board": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List On Board
+     * @description Produit en transit par compartiment à l'instant `at` (RS-10) ; `unsettled=true` : non soldé (RS-12).
+     */
+    get: operations["list_on_board_api_v1_stock_on_board_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/users": {
     parameters: {
       query?: never;
@@ -2412,6 +2558,11 @@ export interface components {
        * @description Stock disponible, en litres ; `null` efface la saisie (retour à « non renseigné »)
        */
       available_l: number | null;
+      /**
+       * Occurred At
+       * @description Moment constaté de l'inventaire (RS-01) ; défaut : l'heure de saisie
+       */
+      occurred_at?: string | null;
     };
     /**
      * DepotStockOut
@@ -2454,6 +2605,22 @@ export interface components {
       entered_by_name: string | null;
       /** History Count */
       history_count: number;
+      /** Movable L */
+      movable_l?: number | null;
+      /**
+       * In Transit L
+       * @default 0
+       */
+      in_transit_l: number;
+      /** Real L */
+      real_l?: number | null;
+      /** Last Count Variance L */
+      last_count_variance_l?: number | null;
+      /**
+       * Planned Receipts L
+       * @default 0
+       */
+      planned_receipts_l: number;
     };
     /** DepotStocksIn */
     DepotStocksIn: {
@@ -2839,7 +3006,11 @@ export interface components {
       | "publish"
       | "replan"
       | "loading_recorded"
-      | "delivery_recorded";
+      | "delivery_recorded"
+      | "stock_count"
+      | "stock_receipt"
+      | "on_board_outcome"
+      | "truck_repaired";
     /** FieldChange */
     FieldChange: {
       /** Field */
@@ -3367,6 +3538,42 @@ export interface components {
        */
       to_seq: number;
     };
+    /** OnBoardOut */
+    OnBoardOut: {
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      /** Truck Plate */
+      truck_plate: string;
+      /**
+       * Compartment Id
+       * Format: uuid
+       */
+      compartment_id: string;
+      /** Compartment Position */
+      compartment_position: number;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code: string;
+      /** Origin Depot Id */
+      origin_depot_id: string | null;
+      /** Origin Depot Code */
+      origin_depot_code: string | null;
+      /** Volume L */
+      volume_l: number;
+      /** Since */
+      since: string;
+      /** Trip Id */
+      trip_id: string | null;
+      /** Unsettled */
+      unsettled: boolean;
+    };
     /**
      * OrderIn
      * @description Saisie manuelle d'une commande (F3.1). La commande est créée en `draft`.
@@ -3652,6 +3859,17 @@ export interface components {
       /** Offset */
       offset: number;
     };
+    /** Page[OnBoardOut] */
+    Page_OnBoardOut_: {
+      /** Items */
+      items: components["schemas"]["OnBoardOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
     /** Page[OrderOut] */
     Page_OrderOut_: {
       /** Items */
@@ -3700,6 +3918,28 @@ export interface components {
     Page_StationOut_: {
       /** Items */
       items: components["schemas"]["StationOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
+    /** Page[StockDepotOut] */
+    Page_StockDepotOut_: {
+      /** Items */
+      items: components["schemas"]["StockDepotOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
+    /** Page[StockMovementOut] */
+    Page_StockMovementOut_: {
+      /** Items */
+      items: components["schemas"]["StockMovementOut"][];
       /** Total */
       total: number;
       /** Limit */
@@ -4742,6 +4982,176 @@ export interface components {
       active?: boolean | null;
       /** Tanks */
       tanks?: components["schemas"]["TankCreate"][] | null;
+    };
+    /** StockCancelIn */
+    StockCancelIn: {
+      /** Reason */
+      reason: string;
+    };
+    /** StockCountIn */
+    StockCountIn: {
+      /**
+       * Depot Id
+       * Format: uuid
+       */
+      depot_id: string;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /**
+       * Movable L
+       * @description Stock déplaçable constaté, en litres observés (RS-01)
+       */
+      movable_l: number;
+      /**
+       * Occurred At
+       * @description Moment constaté ; défaut : maintenant
+       */
+      occurred_at?: string | null;
+    };
+    /** StockCountOut */
+    StockCountOut: {
+      /**
+       * Movement Id
+       * Format: uuid
+       */
+      movement_id: string;
+      /** Variance L */
+      variance_l: number | null;
+    };
+    /**
+     * StockDepotOut
+     * @description Trois stocks d'un (dépôt, produit) à l'instant `at`. `movable_l` nul : aucun inventaire connu.
+     */
+    StockDepotOut: {
+      /**
+       * Depot Id
+       * Format: uuid
+       */
+      depot_id: string;
+      /** Depot Code */
+      depot_code: string;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code: string;
+      /** At */
+      at: string;
+      /** Movable L */
+      movable_l: number | null;
+      /** In Transit L */
+      in_transit_l: number;
+      /** Real L */
+      real_l: number | null;
+      /** Last Count At */
+      last_count_at: string | null;
+      /** Last Count Variance L */
+      last_count_variance_l: number | null;
+      /** Planned Receipts L */
+      planned_receipts_l: number;
+    };
+    /**
+     * StockMovementKind
+     * @description Nature d'un mouvement de stock (addendum V2, §2).
+     * @enum {string}
+     */
+    StockMovementKind:
+      "count" | "receipt" | "loading" | "delivery" | "return" | "transfer" | "loss" | "adjustment";
+    /** StockMovementOut */
+    StockMovementOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      kind: components["schemas"]["StockMovementKind"];
+      status: components["schemas"]["StockMovementStatus"];
+      /** Occurred At */
+      occurred_at: string;
+      /** Created At */
+      created_at: string;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code: string;
+      /** Volume L */
+      volume_l: number;
+      /** Depot Id */
+      depot_id: string | null;
+      /** Depot Code */
+      depot_code: string | null;
+      /** Origin Depot Code */
+      origin_depot_code: string | null;
+      /** Truck Id */
+      truck_id: string | null;
+      /** Truck Plate */
+      truck_plate: string | null;
+      /** Compartment Position */
+      compartment_position: number | null;
+      /** To Truck Plate */
+      to_truck_plate: string | null;
+      /** To Compartment Position */
+      to_compartment_position: number | null;
+      /** Station Code */
+      station_code: string | null;
+      /** Trip Id */
+      trip_id: string | null;
+      /** Event Id */
+      event_id: string | null;
+      /** Cancels Id */
+      cancels_id: string | null;
+      /** Reason */
+      reason: string | null;
+      /** Variance L */
+      variance_l: number | null;
+      /** Actor Name */
+      actor_name: string | null;
+    };
+    /**
+     * StockMovementStatus
+     * @enum {string}
+     */
+    StockMovementStatus: "planned" | "done" | "cancelled";
+    /** StockReceiptConfirmIn */
+    StockReceiptConfirmIn: {
+      /**
+       * Volume L
+       * @description Volume réellement reçu
+       */
+      volume_l: number;
+      /**
+       * Occurred At
+       * Format: date-time
+       */
+      occurred_at: string;
+    };
+    /** StockReceiptIn */
+    StockReceiptIn: {
+      /**
+       * Depot Id
+       * Format: uuid
+       */
+      depot_id: string;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Volume L */
+      volume_l: number;
+      /**
+       * Expected At
+       * Format: date-time
+       */
+      expected_at: string;
     };
     /** StocksSummary */
     StocksSummary: {
@@ -9525,6 +9935,250 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DriverOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_depot_stocks_api_v1_stock_depots_get: {
+    parameters: {
+      query?: {
+        at?: string | null;
+        depot_id?: string | null;
+        product_id?: string | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_StockDepotOut_"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_movements_api_v1_stock_movements_get: {
+    parameters: {
+      query?: {
+        depot_id?: string | null;
+        product_id?: string | null;
+        truck_id?: string | null;
+        kind?: components["schemas"]["StockMovementKind"] | null;
+        from?: string | null;
+        to?: string | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_StockMovementOut_"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_count_api_v1_stock_counts_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StockCountIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StockCountOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_receipt_api_v1_stock_receipts_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StockReceiptIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StockMovementOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  confirm_receipt_api_v1_stock_receipts__movement_id__confirm_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        movement_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StockReceiptConfirmIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StockMovementOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_movement_api_v1_stock_movements__movement_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        movement_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["StockCancelIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StockMovementOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_on_board_api_v1_stock_on_board_get: {
+    parameters: {
+      query?: {
+        at?: string | null;
+        truck_id?: string | null;
+        unsettled?: boolean | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_OnBoardOut_"];
         };
       };
       /** @description Validation Error */

@@ -27,6 +27,10 @@ DEFAULTS: dict[str, tuple[Any, str]] = {
     "loading_tolerance_pct": (2.0, "Tolérance d'écart volume chargé / planifié (%) — RM-13"),
     "window_tolerance_min": (30, "Dépassement de fenêtre toléré en avertissement (minutes) — RM-10"),
     "partial_delivery_min_pct": (50.0, "Part minimale livrable d'une commande (%) — RM-16"),
+    "stock_variance_alert_pct": (
+        1.0,
+        "Seuil d'alerte d'un écart d'inventaire, en % du déplaçable calculé (RS-02, alerte stock_variance)",
+    ),
     "transfer_time_min": (45, "Durée d'un transbordement sur place après une panne (minutes) — RP-02"),
     "day_start_time": ("06:00", "Heure de début de journée (heure locale)"),
     "timezone": ("Africa/Douala", "Fuseau horaire d'affichage"),

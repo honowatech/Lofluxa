@@ -18,7 +18,15 @@ from app.audit.models import AuditLog
 from app.core.context import current_user_id
 from app.core.time import utcnow
 
-AUDITED_TABLES = {"plans", "trips", "loadings", "loading_lines", "daily_depot_stocks", "settings"}
+AUDITED_TABLES = {
+    "plans",
+    "trips",
+    "loadings",
+    "loading_lines",
+    "daily_depot_stocks",
+    "settings",
+    "stock_movements",
+}
 
 
 def _jsonable(value: Any) -> Any:

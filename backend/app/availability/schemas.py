@@ -20,6 +20,10 @@ class DepotStockItemIn(BaseModel):
     available_l: float | None = Field(
         ge=0, description="Stock disponible, en litres ; `null` efface la saisie (retour à « non renseigné »)"
     )
+    occurred_at: UtcDatetime | None = Field(
+        default=None,
+        description="Moment constaté de l'inventaire (RS-01) ; défaut : l'heure de saisie",
+    )
 
 
 class DepotStocksIn(BaseModel):
@@ -43,6 +47,13 @@ class DepotStockOut(BaseModel):
     entered_by: uuid.UUID | None
     entered_by_name: str | None
     history_count: int
+    # Registre des mouvements (addendum V2, RS-01 à RS-03), à la fin du jour J (heure de Douala) :
+    # déplaçable (nul : aucun inventaire), en transit chargé dans ce dépôt, réel = les deux.
+    movable_l: float | None = None
+    in_transit_l: float = 0.0
+    real_l: float | None = None
+    last_count_variance_l: float | None = None
+    planned_receipts_l: float = 0.0  # réceptions prévues après la fin du jour J
 
 
 class DepotStockEntryOut(BaseModel):

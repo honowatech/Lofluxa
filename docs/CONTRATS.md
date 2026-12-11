@@ -151,3 +151,52 @@ Alertes nouvelles (Journée, tableau de bord, cloche) : `on_board_unsettled` (RS
 - Pannes (lot V4) → `stock.settle_on_board` / `record_movement(transfer|loss)` ; indisponibilité RP-06 via
   `app/availability/periods.py` (lot V5) : `open_period(resource, id, start, reason, event_id)` /
   `close_period(resource, id, end)`.
+
+### 9.4 Livré par le lot V1 (stock) — précisions et ajouts au contrat
+
+Signatures du gabarit inchangées. Comportements précisés (questions `docs/questions/v1-stock.md`) :
+- Registre `stock_movements` (`app/stock/models.py`, migration `v1_stock_mouvements`), audité, ordre
+  (`occurred_at`, `seq`). Trois stocks par **rejeu** (`app/stock/ledger.py`, pur) : un mouvement annulé ne compte
+  jamais ; le transit est tenu par lots (produit, dépôt d'origine), prélevés premier entré, premier sorti ; un
+  transbordement garde le dépôt d'origine. Chaque prélèvement porte `origin_depot_id` (premier lot consommé).
+- `record_movement` : `RuleViolationError` `RS-06` (transit insuffisant, ou prélèvement existant rendu impossible),
+  `RM-06` (compartiment receveur non vide d'un autre produit — chargement et transbordement), `RM-07` (produit non
+  autorisé), `RM-05` (capacité utile — transbordement seulement) ; `ValidationAppError` si un champ requis par la
+  nature manque (§2 de l'addendum ; `reason` pour `loss`). Transfert : `refs["to_trip_id"]` (facultatif) rattache
+  le produit reçu à la tournée du camion receveur.
+- `projected_movable` : constaté à `at` + réceptions prévues d'heure ≤ `at` − volumes planifiés des tournées
+  `planned` / `at_depot` **sans chargement enregistré** des plans calculés publiés, d'heure de chargement ≤ `at`
+  (`planned_start_at`, à défaut `planned_depart_at`). `exclude_plan_ids` exclut un plan par son id **ou** sa racine
+  de lignée. Le détail des chargements déduits : `planned_unloaded_l(...)` (mêmes paramètres).
+- `on_board(...).unsettled` (RS-12) : tournée porteuse `completed` (version en vigueur), camion engagé sur aucune
+  autre tournée publiée, pas de « garder à bord » depuis la prise en charge. `settle_on_board(keep)` consigne la
+  décision dans un événement `on_board_outcome` (payload `outcome`, `truck_id`, `compartment_ids`) : celui de
+  `event_id` (complété) ou un nouveau. Les autres issues lèvent `ConflictError` `nothing_on_board` si rien n'est à
+  bord ; `transfer` exige `to_compartments` pour chaque compartiment soldé.
+
+Fonctions ajoutées (`app/stock/service.py`) :
+- `cancel_movement(session, movement_id, reason, *, occurred_at=None, event_id=None) -> StockMovement` (RS-05 :
+  le mouvement `adjustment`) ; `replace_movements(session, *, cancel_ids, new, reason, ...)` (annule et remplace,
+  contrôlés ensemble) ;
+- `plan_receipt(session, depot_id, product_id, volume_l, expected_at)` / `confirm_receipt(session, id, volume_l,
+  occurred_at)` (RS-03) ;
+- `sync_loading(session, trip, loading)` / `sync_delivery(session, trip, stop)` : appelés par `app/loading/service.py`
+  (bon de chargement, livraison d'un arrêt) ; une ressaisie annule et remplace, y compris d'une version du plan à
+  l'autre (tournées et arrêts de même origine dans la lignée) ;
+- **`stock_alerts(session, day) -> list[dict]`** : alertes `stock_variance` (inventaire du jour dont l'écart dépasse
+  `stock_variance_alert_pct` % du déplaçable calculé, paramètre ajouté à `settings`, défaut 1 %) et
+  `receipt_overdue` (réception prévue non confirmée dont l'heure est passée, prévue au plus tard le jour `day`).
+  Format des alertes du tableau de bord (`app/comparison/dashboard.py`) : `source = "stock"`,
+  `severity = warning`, `code`, `message`, `plan_id`/`trip_id`/`trip_seq`/`event_id`/`event_type` nuls,
+  `occurred_at`, `payload` (`movement_id`, `depot_id`, `product_id`, volumes). À brancher à l'intégration :
+  `alerts += await stock.stock_alerts(session, day)`.
+- `ledger_at(session, at, *, product_id=None)` (rejeu brut), `lineage_twins(session, trip)`.
+
+API (§9.2) : schémas nommés `StockDepotOut` (au lieu de `DepotStockOut`, déjà pris par la Disponibilité),
+`StockMovementOut`, `OnBoardOut`, `StockCountIn`/`StockCountOut`, `StockReceiptIn`, `StockReceiptConfirmIn`,
+`StockCancelIn`. Champs ajoutés au contrat : `StockDepotOut` = tel quel ; `StockMovementOut` + `product_id`,
+`depot_id`, `origin_depot_code`, `truck_id`, `to_compartment_position` ; `OnBoardOut` + `product_id`,
+`origin_depot_id`. `POST /stock/receipts` répond `201`. `GET /stock/depots` accepte aussi `depot_id`, `product_id`.
+`GET /stock/movements` : `depot_id` filtre le dépôt concerné **ou** d'origine, `truck_id` l'émetteur **ou** le
+receveur. `/availability/depot-stocks` : `PUT` accepte `occurred_at` par ligne ; `GET` donne les trois stocks à la
+fin du jour J.
