@@ -21,6 +21,12 @@ from app.planning import service as planning_service
 from app.planning.checking import load_plan
 from app.planning.models import Plan
 from app.referentials.models import Depot, Truck, TruckCompartment
+from tests.integration.events.v2_fakes import (  # noqa: F401 — doublures des lots V1, V2, V3, V5
+    periods_v5,
+    rules_v2,
+    stock_v1,
+    timing_v3,
+)
 from tests.integration.planning.conftest import (  # noqa: F401
     DAY,
     OPEN,

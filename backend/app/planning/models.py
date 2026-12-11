@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -88,6 +89,12 @@ class Trip(Base, IdMixin, TimestampMixin):
     actual_depart_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_return_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_distance_m: Mapped[int | None] = mapped_column(Integer)
+    # Addendum V2 (lot V4, migration `v4_tournee_hors_depot`) : tournée qui part du lieu d'une panne
+    # (RP-05) — transbordement (RP-02) ou reprise après dépannage (RP-03). NULL = départ du dépôt.
+    start_lat: Mapped[float | None] = mapped_column(Float)
+    start_lon: Mapped[float | None] = mapped_column(Float)
+    # False : ni attente ni chargement au dépôt (RP-02, RP-03) ; `TripD.loads_at_depot`.
+    loads_at_depot: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
 
     plan: Mapped[Plan] = relationship(back_populates="trips")
     stops: Mapped[list["Stop"]] = relationship(

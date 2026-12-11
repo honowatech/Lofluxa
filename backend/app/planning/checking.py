@@ -235,6 +235,11 @@ def assign_loads(trips: list[TripD], problem: PlanningProblem) -> list[Violation
     failures: list[ViolationD] = []
     for trip in trips:
         volumes = {p: v for p, v in trip.volumes_by_product().items() if v > 0}
+        if not trip.loads_at_depot:
+            # Addendum V2 (lot V4) : tournée sans chargement au dépôt (RP-02, RP-03) — elle livre le produit
+            # déjà à bord (`TripD.on_board`), jugé par RM-05/06/07 (lot V2).
+            trip.loads = []
+            continue
         if not volumes:
             trip.loads = []
             continue

@@ -28,7 +28,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.availability import service as availability_service
 from app.availability.models import DailyResourceStatus
-from app.core.enums import EventType, PlanKind, PlanStatus, Severity, StopStatus, TripStatus
+from app.core.enums import (
+    BreakdownOption,
+    EventType,
+    PlanKind,
+    PlanStatus,
+    Severity,
+    StopStatus,
+    TripStatus,
+)
 from app.core.errors import ConflictError, NotFoundError, RuleViolationError, ValidationAppError
 from app.core.time import format_local_hm, utc_to_seconds, utcnow
 from app.events import journal
@@ -496,6 +504,18 @@ def _pick_driver(
 
 
 async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> EventResultOut:
+    """Panne de camion (F6.1 V2) : RP-01 ici ; RP-02, RP-03 et RP-04 dans `app.events.breakdown`."""
+    if payload.option != BreakdownOption.RELOAD_AT_DEPOT:
+        from app.events import breakdown
+
+        return await breakdown.declare(session, payload)
+    if payload.replacement_truck_id is None:
+        raise ValidationAppError(
+            "Rechargement au dépôt : indiquez le camion de remplacement.",
+            details=[{"field": "replacement_truck_id", "message": "Obligatoire pour l'option RP-01."}],
+        )
+    from app.events import breakdown, onboard
+
     occurred = payload.occurred_at or utcnow()
     truck = await _truck(session, payload.replacement_truck_id)
     if payload.replacement_driver_id is not None:
@@ -511,6 +531,12 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
         )
     broken = await session.get(Truck, origin.truck_id)
     previous_driver_id = origin.driver_id
+
+    # Addendum V2 : lieu (RP-05) et produit à bord, qui reste en transit sur le camion en panne (RS-12).
+    location = await breakdown.breakdown_location(session, origin, occurred, payload.location)
+    lines = await onboard.on_board_lines(session, occurred, truck_id=broken.id)
+    lab = await onboard.labels(session, lines)
+    items = [lab.item(line, fate=breakdown.FATES[BreakdownOption.RELOAD_AT_DEPOT]) for line in lines]
 
     ctx = await build_context(session, plan)
     event_s = event_seconds(ctx, occurred)
@@ -580,13 +606,10 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
     else:
         plan.trips.remove(origin)
     hm = format_local_hm(occurred, tz_name)
-    await mark_unavailable(
-        session,
-        plan,
-        truck_id=broken.id,
-        reason=f"Panne déclarée à {hm} (tournée {origin_seq})"
-        + (f" : {payload.reason.strip()}" if payload.reason and payload.reason.strip() else ""),
+    unavailability_reason = f"Panne déclarée à {hm} (tournée {origin_seq})" + (
+        f" : {payload.reason.strip()}" if payload.reason and payload.reason.strip() else ""
     )
+    await mark_unavailable(session, plan, truck_id=broken.id, reason=unavailability_reason)
     await session.flush()
     await planning_service.recheck_plan(session, plan.id)
     plan = await load_plan(session, plan.id)
@@ -602,6 +625,7 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
             if kept
             else ". "
         )
+        + (f"Reste à bord du camion en panne : {lab.describe(lines)}, issue à choisir. " if lines else "")
         + status_sentence(plan, publish)
     )
     event = log_event(
@@ -630,6 +654,13 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
             "transferred_l": transferred_l,
             "kept_stops": len(kept),
             "cargo": "reload_at_depot",
+            "option": BreakdownOption.RELOAD_AT_DEPOT.value,
+            "rule_code": "RP-01",
+            "location": location.model_dump(),
+            "on_board": [item.model_dump(mode="json") for item in items],
+            "on_board_l": round(sum(item.volume_l for item in items), 2),
+            "unavailable_until_repaired": True,
+            "unavailability_reason": unavailability_reason,
             "from_plan_id": str(located.previous.id) if located.previous else None,
             "from_version": located.previous.version if located.previous else None,
             "published": publish,
@@ -638,6 +669,12 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
         trip_id=new_row.id,
     )
     event.occurred_at = occurred
+    await session.flush()
+    # RP-06 : indisponible jusqu'à la remise en service (lot V5), pas seulement pour la journée.
+    opened = await onboard.open_truck_unavailability(
+        session, broken.id, occurred, unavailability_reason, event.id
+    )
+    event.payload = {**event.payload, "period_opened": opened}
     await session.flush()
 
     result = await plan_result(
@@ -656,6 +693,9 @@ async def truck_breakdown(session: AsyncSession, payload: TruckBreakdownIn) -> E
         transferred_stop_ids=[uuid.UUID(item["stop_id"]) for item in transferred],
         kept_stop_ids=[s.id for s in kept],
         other_impacted_trips=_others(plan, {new_row.id, origin_id}, truck_id=broken.id),
+        option=BreakdownOption.RELOAD_AT_DEPOT,
+        location=location,
+        on_board=items,
     )
 
 
@@ -796,6 +836,25 @@ async def replacement_options(
             replacement_truck_id = None
     resources = await availability_service.load_day_resources(session, plan.day)
     driver_days = {d.driver.id: d for d in resources.drivers}
+    brief = await trip_brief(session, located, trip_id)
+    blocked = brief.blocked_reason
+    target_truck_id = replacement_truck_id or trip.truck_id
+    if blocked is not None:
+        return ReplacementOptionsOut(
+            trip=brief,
+            occurred_at=occurred,
+            drivers_evaluated_for_truck_id=target_truck_id,
+            trucks=[],
+            drivers=[],
+        )
+    return await _replacement_options(
+        session, located, brief, resources, driver_days, occurred, replacement_truck_id, target_truck_id
+    )
+
+
+async def trip_brief(session: AsyncSession, located: Located, source_trip_id: uuid.UUID) -> TripBriefOut:
+    """Résumé de la tournée visée par un assistant (réaffectation, panne)."""
+    plan, trip, trip_id = located.plan, located.trip, source_trip_id
     current_truck = await session.get(Truck, trip.truck_id)
     current_driver = await session.get(Driver, trip.driver_id) if trip.driver_id else None
     depot = await session.get(Depot, trip.depot_id)
@@ -825,16 +884,20 @@ async def replacement_options(
         can_replace_driver=blocked is None,
         blocked_reason=blocked,
     )
-    target_truck_id = replacement_truck_id or trip.truck_id
-    if blocked is not None:
-        return ReplacementOptionsOut(
-            trip=brief,
-            occurred_at=occurred,
-            drivers_evaluated_for_truck_id=target_truck_id,
-            trucks=[],
-            drivers=[],
-        )
+    return brief
 
+
+async def _replacement_options(
+    session: AsyncSession,
+    located: Located,
+    brief: TripBriefOut,
+    resources,
+    driver_days: dict,
+    occurred: datetime,
+    replacement_truck_id: uuid.UUID | None,
+    target_truck_id: uuid.UUID,
+) -> ReplacementOptionsOut:
+    plan, trip = located.plan, located.trip
     ctx = await build_context(session, plan)
     event_s = event_seconds(ctx, occurred)
     ref = str(trip.id)

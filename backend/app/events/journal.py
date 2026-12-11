@@ -32,6 +32,10 @@ TYPE_LABELS: dict[EventType, str] = {
     EventType.REPLAN: "Recalcul du plan",
     EventType.LOADING_RECORDED: "Chargement enregistré",
     EventType.DELIVERY_RECORDED: "Livraison enregistrée",
+    EventType.STOCK_COUNT: "Inventaire de stock",
+    EventType.STOCK_RECEIPT: "Réception au dépôt",
+    EventType.ON_BOARD_OUTCOME: "Issue du produit à bord",
+    EventType.TRUCK_REPAIRED: "Remise en service d'un camion",
 }
 
 
@@ -125,7 +129,7 @@ async def events_out(session: AsyncSession, events: list[Event]) -> list[EventOu
                 plan_version=payload.get("plan_version") or versions.get(event.plan_id),
                 trip_id=event.trip_id,
                 trip_seq=trip.seq if trip is not None else None,
-                truck_plate=truck.plate if truck is not None else None,
+                truck_plate=truck.plate if truck is not None else payload.get("truck_plate"),
                 payload=payload,
             )
         )

@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.comparison import service as comparison_service
 from app.core.enums import EventType, PlanKind, PlanStatus, Severity, StopStatus, TripStatus
 from app.core.time import utcnow
+from app.events import onboard
 from app.events.models import Event
 from app.planning.models import ConstraintViolation, Plan
 from app.users.models import User
@@ -368,6 +369,9 @@ async def build_dashboard(session: AsyncSession, day: date) -> dict[str, Any]:
                 "payload": event.payload,
             }
         )
+
+    # Addendum V2 (lot V4) : produit à bord non soldé (RS-12), jusqu'à son issue, même les jours suivants.
+    alerts += await onboard.unsettled_alerts(session, day)
 
     delays.sort(key=lambda d: -d["delay_s"])
     by_status = {status.value: 0 for status in TripStatus}

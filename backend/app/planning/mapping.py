@@ -177,6 +177,11 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         )
         for stop in sorted(row.stops, key=lambda s: s.seq)
     ]
+    # Addendum V2 (lot V4) : tournée partie du lieu d'une panne (RP-02, RP-03). Seuls les arrêts restants
+    # sont replanifiés à partir de ce lieu ; les arrêts réalisés gardent leurs heures et leurs réalisés.
+    start_location = (row.start_lat, row.start_lon) if row.start_lat is not None else None
+    if start_location is not None:
+        stops = [s for s in stops if s.status == StopStatus.PENDING.value]
     loads = [
         CompartmentLoadD(
             compartment_id=str(load.compartment_id),
@@ -185,6 +190,12 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         )
         for load in row.compartment_loads
     ]
+    # Tournée sans chargement au dépôt (lot V4, RP-02 / RP-03) : ses lignes de chargement décrivent le
+    # produit déjà à bord au départ (compartiment, produit, volume), pas un chargement.
+    loads_at_depot = row.loads_at_depot is not False
+    on_board = [] if loads_at_depot else loads
+    if not loads_at_depot:
+        loads = []
     return TripD(
         seq=row.seq,
         truck_id=str(row.truck_id),
@@ -199,6 +210,9 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         loads=loads,
         locked=row.locked,
         ref=str(row.id),
+        start_location=start_location,
+        loads_at_depot=loads_at_depot,
+        on_board=on_board,
     )
 
 
@@ -218,6 +232,9 @@ def new_trip_row(trip: TripD, day: date, tz_name: str, *, seq: int | None = None
         distance_m=int(trip.distance_m),
         duration_s=int(trip.duration_s),
         locked=trip.locked,
+        start_lat=trip.start_location[0] if trip.start_location else None,
+        start_lon=trip.start_location[1] if trip.start_location else None,
+        loads_at_depot=trip.loads_at_depot,
     )
     for index, stop in enumerate(trip.stops, start=1):
         stop_row = Stop(
@@ -237,7 +254,7 @@ def new_trip_row(trip: TripD, day: date, tz_name: str, *, seq: int | None = None
                 )
             )
         row.stops.append(stop_row)
-    for load in trip.loads:
+    for load in trip.loads if trip.loads_at_depot else trip.on_board:
         row.compartment_loads.append(_load_row(load))
     return row
 
@@ -261,9 +278,14 @@ def apply_trip_schedule(row: Trip, trip: TripD, day: date, tz_name: str) -> None
     row.distance_m = int(trip.distance_m)
     row.duration_s = int(trip.duration_s)
     stops_by_id = {str(s.id): s for s in row.stops}
+    # Tournée partie du lieu d'une panne (lot V4) : le domaine ne porte que les arrêts restants, numérotés
+    # à la suite des arrêts réalisés.
+    offset = (
+        sum(1 for s in row.stops if s.status != StopStatus.PENDING) if trip.start_location is not None else 0
+    )
     for stop in trip.stops:
         stop_row = stops_by_id[stop.ref]
-        stop_row.seq = stop.seq
+        stop_row.seq = stop.seq + offset
         stop_row.planned_arrival_at = to_utc(day, stop.arrival_s, tz_name)
         stop_row.planned_departure_at = to_utc(day, stop.departure_s, tz_name)
         stop_row.distance_from_prev_m = int(stop.distance_from_prev_m)
@@ -271,10 +293,12 @@ def apply_trip_schedule(row: Trip, trip: TripD, day: date, tz_name: str) -> None
     current = sorted(
         (str(x.compartment_id), str(x.product_id), liters(x.planned_l)) for x in row.compartment_loads
     )
-    wanted = sorted((x.compartment_id, x.product_id, liters(x.planned_l)) for x in trip.loads)
+    # Sans chargement au dépôt (lot V4) : on conserve la répartition du produit à bord.
+    kept = trip.loads if trip.loads_at_depot else trip.on_board
+    wanted = sorted((x.compartment_id, x.product_id, liters(x.planned_l)) for x in kept)
     if current != wanted:
         row.compartment_loads.clear()
-        for load in trip.loads:
+        for load in kept:
             row.compartment_loads.append(_load_row(load))
 
 
