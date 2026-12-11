@@ -41,7 +41,11 @@ SCENARIO = {
             "incidents": [
                 {"kind": "driver_unavailable", "days": 1, "reason": "Congé", "period_kind": "leave"},
                 {"kind": "count_variance", "product": "SUPER", "variance_l": -300},
-                {"kind": "breakdown", "option": "repair_on_site", "repair_after_days": 1},
+                {
+                    "kind": "breakdown",
+                    "option": "repair_on_site",
+                    "params": {"repair_delay_min": 90},
+                },
             ],
         },
         {"day": 3, "incidents": [{"kind": "keep_on_board"}]},
@@ -82,28 +86,29 @@ async def test_RJ_06_trois_jours_ressources_et_commandes_reportees(api, db, task
     assert day2.to_replan >= 3 and day2.replanned == day2.to_replan
     replanned = [(await api.call("GET", f"/orders/{oid}", "manager")).json() for oid in day2.replanned_ids]
     assert {o["origin_day"] for o in replanned} == {day1.day}
-    assert {o["day"] for o in replanned} == {day2.day}
-    # Crochets : sautés tant que V1 / V4 ne sont pas intégrés.
+    # Reprises sur le jour 2 ; une reprise encore non servie le jour 2 repart le jour 3 (RJ-04).
+    assert any(o["day"] == day2.day for o in replanned)
+    assert all(o["day"] == day2.day or o["status"] == "confirmed" for o in replanned)
+    # Lots V1 et V4 intégrés : inventaire avec écart (RS-02) et dépannage sur place (RP-03).
     hooked = {i.kind: i for i in day2.incidents}
-    assert hooked["count_variance"].status == "sauté" and "V1" in hooked["count_variance"].message
-    assert hooked["breakdown"].status == "sauté" and "V4" in hooked["breakdown"].message
+    assert hooked["count_variance"].status == "fait", hooked["count_variance"].message
+    assert hooked["breakdown"].status == "fait", hooked["breakdown"].message
 
     # ------------------------------------------------------------------ jour 3
     assert broken not in day3.unavailable_trucks  # remis en service le matin du jour 3
     assert not day3.unavailable_drivers
     trucks = await api.get_all("/availability/trucks", "manager", day=day3.day)
     assert next(t for t in trucks if t["plate"] == broken)["assignable"] is True
-    assert {i.kind: i.status for i in day3.incidents} == {"keep_on_board": "sauté"}
+    assert {i.kind: i.status for i in day3.incidents}["keep_on_board"] in {"fait", "sans objet"}
     # Une commande non servie un jour est proposée le lendemain, avec son ancienneté.
     leftovers = await api.get_all("/orders/to-replan", "manager", day=(start + timedelta(days=3)).isoformat())
     assert all(o["age_days"] >= 1 for o in leftovers)
     assert all(o["status"] in {"confirmed", "postponed"} for o in leftovers)
 
-    # RS-06 : sautée proprement, avec un message explicite, tant que V1 n'est pas intégré.
+    # RS-06 : conservation du stock vérifiée à chaque étape de chaque jour.
     for report in reports:
-        assert report.conservation_ok is None
-        assert report.conservation == ["sautée : lot V1 (stock) non intégré, `stock.conservation_gap` absent"]
-        assert any("RS-06 : sautée" in line for line in report.lines())
+        assert report.conservation_ok is True, report.lines()
+        assert any("RS-06 : respecté" in line for line in report.lines())
 
 
 def test_RJ_06_scenario_yaml_et_erreurs_lisibles():

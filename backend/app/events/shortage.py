@@ -29,6 +29,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.availability import service as availability_service
 from app.core.enums import EventType, PlanKind, PlanStatus, StopStatus, TripStatus, UnservedReason
 from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.core.settings_store import get_setting
@@ -92,9 +93,27 @@ class _MovableSource:
         self.day = day
         self.exclude = exclude_plan_ids
         self._cache: dict[tuple[uuid.UUID, uuid.UUID, datetime], float | None] = {}
+        self._last_count: dict[tuple[uuid.UUID, uuid.UUID], datetime | None] = {}
+
+    async def last_count_at(self, depot_id: uuid.UUID, product_id: uuid.UUID) -> datetime | None:
+        """Heure du dernier inventaire connu du jour (toutes saisies enregistrées comprises)."""
+        key = (depot_id, product_id)
+        if key not in self._last_count:
+            view = await stock_service.depot_stock(
+                self.session, depot_id, product_id, availability_service.end_of_day(self.day)
+            )
+            self._last_count[key] = view.last_count_at
+        return self._last_count[key]
 
     async def projected(self, depot_id: uuid.UUID, product_id: uuid.UUID, at: datetime) -> float | None:
-        """RS-07 via `stock.projected_movable` (fonction unique de RM-08 V2, RS-08 et du moteur)."""
+        """RS-07 via `stock.projected_movable` (fonction unique de RM-08 V2, RS-08 et du moteur).
+
+        Une tournée pas encore chargée avait encore son volume en cuve au dernier inventaire : son
+        chargement est projeté au plus tôt à l'heure de cet inventaire (tournée en retard sur son heure
+        prévue, inventaire saisi en cours de journée)."""
+        last = await self.last_count_at(depot_id, product_id)
+        if last is not None and last > at:
+            at = last
         key = (depot_id, product_id, at)
         if key not in self._cache:
             value = await stock_service.projected_movable(
@@ -121,8 +140,17 @@ async def _record_count(
     occurred_at: datetime,
     user_id: uuid.UUID,
 ) -> None:
-    """Inventaire du déplaçable (RS-01) ; l'écart d'inventaire (RS-02) est tenu par le module stock."""
-    await stock_service.record_count(session, depot_id, product_id, Decimal(str(movable_l)), occurred_at)
+    """Saisie Supply = inventaire du déplaçable (RS-01) : ligne historisée de l'écran de stock et mouvement
+    d'inventaire au registre ; l'écart d'inventaire (RS-02) est tenu par le module stock."""
+    await availability_service.record_depot_stock(
+        session,
+        depot_id=depot_id,
+        product_id=product_id,
+        day=day,
+        available_l=Decimal(str(movable_l)),
+        user_id=user_id,
+        occurred_at=occurred_at,
+    )
 
 
 # --------------------------------------------------------------------------- analyse

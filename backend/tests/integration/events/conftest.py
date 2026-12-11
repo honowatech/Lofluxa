@@ -13,10 +13,9 @@ from decimal import Decimal
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.availability.models import DailyDepotStock
+from app.availability.service import record_depot_stock
 from app.core.enums import TruckSize
 from app.core.geo import point
-from app.core.time import utcnow
 from app.planning import service as planning_service
 from app.planning.checking import load_plan
 from app.planning.models import Plan
@@ -82,14 +81,14 @@ async def spare(db: AsyncSession, world: World) -> Spare:  # noqa: F811
     db.add_all([truck, small, super_only, depot2])
     await db.flush()
     for code in ("SUPER", "GASOIL"):
-        db.add(
-            DailyDepotStock(
-                depot_id=depot2.id,
-                product_id=world.products[code].id,
-                day=DAY,
-                available_l=Decimal("100000"),
-                entered_at=utcnow(),
-            )
+        # Saisie Supply = inventaire du déplaçable au registre (addendum V2, RS-01).
+        await record_depot_stock(
+            db,
+            depot_id=depot2.id,
+            product_id=world.products[code].id,
+            day=DAY,
+            available_l=Decimal("100000"),
+            user_id=None,
         )
     await db.commit()
     return Spare(truck, small, super_only, depot2)

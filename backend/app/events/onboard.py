@@ -3,13 +3,8 @@
 Ce module ne tient aucun stock : il passe par le module de stock (lot V1, `app.stock.service` :
 `on_board`, `settle_on_board`) et par les indisponibilités datées (lot V5,
 `app.availability.periods` : `open_period`, `close_period`), selon les signatures de
-`docs/CONTRATS.md` §9. En attendant leur intégration :
-
-- la **lecture** du produit à bord est tolérante : tant que le lot V1 lève `NotImplementedError`, un
-  camion est vu sans produit à bord (la panne au rechargement, RP-01, fonctionne comme avant) ;
-- l'**indisponibilité jusqu'à remise en service** n'est ouverte que si le module du lot V5 existe ; la
-  marque du jour (`daily_resource_status`) reste posée dans tous les cas (RM-04 du jour) ;
-- les **écritures** de stock (transbordement, perte, retour en cuve) exigent le lot V1.
+`docs/CONTRATS.md` §9. La marque du jour (`daily_resource_status`) reste posée en plus de la période
+d'indisponibilité (RM-04 du jour).
 
 La compatibilité des compartiments (RM-05/06/07) est jugée par les prédicats de `rules.py`
 (`compartment_can_load`), jamais recodée ici.
@@ -17,17 +12,16 @@ La compatibilité des compartiments (RM-05/06/07) est jugée par les prédicats 
 
 from __future__ import annotations
 
-import importlib
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from types import ModuleType
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.availability import periods
 from app.availability.models import DailyResourceStatus
 from app.core.context import current_user_id
 from app.core.enums import BreakdownOption, EventType, OnBoardOutcome, Severity
@@ -64,37 +58,20 @@ OUTCOME_LABELS = {
 async def on_board_lines(
     session: AsyncSession, at: datetime, *, truck_id: uuid.UUID | None = None
 ) -> list[stock.OnBoardLine]:
-    """Produit en transit (lot V1). Tant que le lot V1 n'est pas livré (`NotImplementedError`), aucun."""
-    try:
-        return list(await stock.on_board(session, at, truck_id=truck_id))
-    except NotImplementedError:
-        return []
-
-
-def _periods() -> ModuleType | None:
-    """Module des indisponibilités datées (lot V5), s'il est présent."""
-    try:
-        return importlib.import_module("app.availability.periods")
-    except ModuleNotFoundError:
-        return None
+    """Produit en transit (lot V1)."""
+    return list(await stock.on_board(session, at, truck_id=truck_id))
 
 
 async def open_truck_unavailability(
     session: AsyncSession, truck_id: uuid.UUID, start: datetime, reason: str, event_id: uuid.UUID | None
 ) -> bool:
     """RP-06 : le camion est indisponible à partir de `start`, sans fin (jusqu'à sa remise en service).
-    Renvoie False si le lot V5 n'est pas encore intégré (seule la marque du jour est alors posée)."""
-    periods = _periods()
-    if periods is None:
-        return False
+    Renvoie True (période ouverte)."""
     await periods.open_period(session, "truck", truck_id, start, reason, event_id)
     return True
 
 
 async def close_truck_unavailability(session: AsyncSession, truck_id: uuid.UUID, end: datetime) -> bool:
-    periods = _periods()
-    if periods is None:
-        return False
     await periods.close_period(session, "truck", truck_id, end)
     return True
 

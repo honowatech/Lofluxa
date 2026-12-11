@@ -10,11 +10,11 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.availability.models import DailyDepotStock, DailyTruckDriver
+from app.availability.models import DailyTruckDriver
+from app.availability.service import record_depot_stock
 from app.core.context import current_user_id
 from app.core.enums import OrderPriority, OrderStatus, TruckSize
 from app.core.geo import point
-from app.core.time import utcnow
 from app.orders.models import Order
 from app.planning import service
 from app.planning.models import Plan
@@ -97,14 +97,14 @@ async def world(db: AsyncSession, products) -> World:
     db.add(DailyTruckDriver(day=DAY, truck_id=trucks["LT-002-BB"].id, driver_id=drivers["Biya"].id))
 
     for code in ("SUPER", "GASOIL"):
-        db.add(
-            DailyDepotStock(
-                depot_id=depot.id,
-                product_id=products[code].id,
-                day=DAY,
-                available_l=Decimal("200000"),
-                entered_at=utcnow(),
-            )
+        # Saisie Supply = inventaire du déplaçable au registre (addendum V2, RS-01).
+        await record_depot_stock(
+            db,
+            depot_id=depot.id,
+            product_id=products[code].id,
+            day=DAY,
+            available_l=Decimal("200000"),
+            user_id=None,
         )
 
     spec = [

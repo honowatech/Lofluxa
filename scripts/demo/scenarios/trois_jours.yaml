@@ -1,6 +1,5 @@
 # Scénario multi-jours (RJ-06) pour scripts/demo/run_days.py — même contenu que le scénario intégré.
 #   cd backend && uv run python ../scripts/demo/run_days.py ../scripts/demo/scenarios/trois_jours.yaml
-# Les incidents marqués « crochet » sont sautés (avec un message) tant que les lots V1 / V4 ne sont pas intégrés.
 fixture: demo_douala
 days: 3
 replan: all            # all | urgent | none : reprise chaque matin des commandes à replanifier (RJ-04)
@@ -13,9 +12,9 @@ schedule:
   - day: 2
     incidents:
       - {kind: driver_unavailable, days: 1, reason: Congé, period_kind: leave}  # RJ-02
-      - {kind: count_variance, product: SUPER, variance_l: -300}                # crochet V1 (RS-02)
-      - {kind: receipt, product: GASOIL, volume_l: 20000, at: "14:00", late_min: 90}  # crochet V1 (RS-03)
+      - {kind: count_variance, product: SUPER, variance_l: -300}                # RS-02
+      - {kind: receipt, product: GASOIL, volume_l: 20000, at: "14:00", late_min: 90}  # RS-03
       - {kind: shortage, product: GASOIL, missing_l: 5000}                      # F6.3, report
   - day: 3
     incidents:
-      - {kind: keep_on_board}                                                   # crochet V4 + V1 (RS-11)
+      - {kind: keep_on_board}                                                   # RS-11

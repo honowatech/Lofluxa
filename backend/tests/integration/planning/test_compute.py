@@ -6,7 +6,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select
 
-from app.availability.models import DailyDepotStock, DailyResourceStatus
+from app.availability.models import DailyResourceStatus
+from app.availability.service import record_depot_stock
 from app.core.enums import OrderStatus, PlanKind, PlanStatus, TruckStatus
 from app.core.errors import ConflictError, ValidationAppError
 from app.core.time import utcnow
@@ -49,16 +50,15 @@ async def test_build_problem_commandes_confirmees_et_ressources(db, world, fakes
 async def test_build_problem_stock_depot_saisie_la_plus_recente(db, world, fakes):
     super_id = world.products["SUPER"].id
     for minutes, volume in ((5, "50000"), (10, "42000")):
-        db.add(
-            DailyDepotStock(
-                depot_id=world.depot.id,
-                product_id=super_id,
-                day=world.day,
-                available_l=Decimal(volume),
-                entered_at=utcnow() + timedelta(minutes=minutes),
-            )
+        await record_depot_stock(
+            db,
+            depot_id=world.depot.id,
+            product_id=super_id,
+            day=world.day,
+            available_l=Decimal(volume),
+            user_id=None,
+            occurred_at=utcnow() + timedelta(minutes=minutes),
         )
-    await db.flush()
     problem = await service.build_problem(db, world.day)
     assert problem.depot_stocks[(str(world.depot.id), str(super_id))] == 42000.0
     # Produit sans saisie : clé absente (RM-08, avertissement « stock non renseigné »).

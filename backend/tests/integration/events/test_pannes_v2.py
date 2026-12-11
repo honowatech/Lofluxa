@@ -92,10 +92,11 @@ async def test_RP_01_rechargement_le_produit_reste_en_transit_et_le_camion_reste
     assert str(event_id) == body["event"]["id"] and payload["period_opened"] is True
 
 
-async def test_RP_01_sans_option_ni_lot_V1_le_comportement_reste_celui_du_mvp(
+async def test_RP_01_sans_option_ni_produit_a_bord_rechargement_au_depot(
     client, auth_headers, world, published, spare
 ):
-    """Sans les lots V1 et V5 : pas de produit à bord connu, pas de période ; la panne passe comme avant."""
+    """Sans option ni produit à bord : rechargement au dépôt (RP-01) ; le camion en panne devient
+    indisponible jusqu'à sa remise en service (RP-06, période ouverte)."""
     headers = await auth_headers("dispatcher")
     trip1 = next(t for t in published.trips if t.seq == 1)
     body = (
@@ -106,7 +107,7 @@ async def test_RP_01_sans_option_ni_lot_V1_le_comportement_reste_celui_du_mvp(
         )
     ).json()
     assert body["option"] == "reload_at_depot" and body["on_board"] == []
-    assert body["event"]["payload"]["period_opened"] is False
+    assert body["event"]["payload"]["period_opened"] is True
 
 
 async def test_RP_01_camion_de_remplacement_obligatoire(client, auth_headers, world, published):

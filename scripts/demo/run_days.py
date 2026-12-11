@@ -126,9 +126,9 @@ INCIDENT_PHASE = {
 BREAKDOWN_OPTIONS = ("reload_at_depot", "transfer_on_site", "repair_on_site", "loss")
 REPLAN_MODES = ("all", "urgent", "none")
 
-# Scénario intégré : trois jours sur `demo_douala`, sans stock V1 — reports, panne de plusieurs jours,
-# arrêt sauté, congé d'un chauffeur, pénurie ; les incidents de stock et de produit à bord sont des
-# crochets (sautés tant que V1 / V4 ne sont pas intégrés).
+# Scénario intégré : trois jours sur `demo_douala` — reports, panne de plusieurs jours, arrêt sauté,
+# congé d'un chauffeur, inventaire avec écart, réception en retard, pénurie, produit gardé à bord ;
+# conservation du stock (RS-06) vérifiée à chaque étape.
 DEFAULT_SCENARIO: dict[str, Any] = {
     "fixture": "demo_douala",
     "replan": "all",
@@ -652,6 +652,10 @@ class DayRunner:
                 **(incident.get("params") or {}),
             }
             result = (await self.api.call("POST", "/events/truck-breakdown", "dispatcher", json=body)).json()
+        if option == "repair_on_site":
+            # RP-03 : dépanné sur place, le camion reprend sa tournée — ni période ni remise en service.
+            self._note(report, incident, "fait", f"{trip['truck_plate']} en panne ({option}), dépanné sur place")
+            return result.get("plan")
         # RP-06 : indisponible jusqu'à la remise en service, pas seulement ce jour-là (période RJ-02).
         occurred_at = result["event"].get("occurred_at") or run_day._iso(
             local_midnight_utc(day) + timedelta(hours=12)

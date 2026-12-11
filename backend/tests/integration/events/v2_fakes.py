@@ -1,12 +1,9 @@
-"""Doublures des lots V1 (stock), V3 (horaires hors dépôt) et V5 (indisponibilités datées) pour les tests
-du lot V4 (pannes), selon les signatures de `docs/CONTRATS.md` §9. À retirer à l'intégration : les vrais
-modules prennent alors le relais (les tests restent valables tant que les contrats tiennent)."""
+"""Doublures pour les tests du lot V4 (pannes). Après intégration : le produit à bord (lot V1) reste une
+doublure en mémoire, commode pour poser une situation ; les indisponibilités (lot V5) sont espionnées
+mais réelles ; horaires (lot V3) et règles (lot V2) sont les vrais modules."""
 
 from __future__ import annotations
 
-import copy
-import sys
-import types
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -15,9 +12,7 @@ from decimal import Decimal
 import pytest
 
 from app.core.enums import OnBoardOutcome
-from app.core.geo import haversine_m
 from app.planning import timing
-from app.planning.domain import Matrix, PlanningProblem, TripD
 from app.planning.violations import rules
 from app.stock import service as stock_service
 from app.stock.service import OnBoardLine
@@ -128,81 +123,32 @@ class FakePeriods:
 
 @pytest.fixture
 def periods_v5(monkeypatch) -> FakePeriods:
-    fake = FakePeriods()
-    module = types.ModuleType("app.availability.periods")
+    """Espion des indisponibilités datées (lot V5) : note les appels et laisse agir le vrai module."""
+    from app.availability import periods
 
-    async def open_period(session, resource, resource_id, start, reason, event_id):
+    fake = FakePeriods()
+    real_open, real_close = periods.open_period, periods.close_period
+
+    async def open_period(session, resource, resource_id, start, reason, event_id=None, **kw):
         fake.opened.append((resource, resource_id, start, reason, event_id))
+        return await real_open(session, resource, resource_id, start, reason, event_id, **kw)
 
     async def close_period(session, resource, resource_id, end):
         fake.closed.append((resource, resource_id, end))
+        return await real_close(session, resource, resource_id, end)
 
-    module.open_period = open_period
-    module.close_period = close_period
-    monkeypatch.setitem(sys.modules, "app.availability.periods", module)
+    monkeypatch.setattr(periods, "open_period", open_period)
+    monkeypatch.setattr(periods, "close_period", close_period)
     return fake
 
 
 @pytest.fixture
-def timing_v3(monkeypatch):
-    """Horaires d'une tournée hors dépôt (CONTRATS §9.1) : `start_s` = arrivée au point de départ ;
-    `depart_s` = `start_s` (+ `transfer_time_min` si du produit est à bord sans chargement au dépôt) ;
-    trajet du point de départ au premier arrêt : haversine × coefficient, vitesse moyenne paramétrée."""
-    original = timing.schedule_trip
-
-    def schedule_trip(trip: TripD, problem: PlanningProblem, matrix: Matrix, *, start_s: int | None = None):
-        if trip.start_location is None:
-            return original(trip, problem, matrix, start_s=start_s)
-        params = problem.params
-        begin = max(trip.start_s if start_s is None else start_s, params.day_start_s)
-        trip.start_s = begin
-        transfer = params.transfer_time_min * 60 if (trip.on_board and not trip.loads_at_depot) else 0
-        trip.depart_s = begin + transfer
-        clock, total, previous = trip.depart_s, 0, None
-        tolerance = params.window_tolerance_min * 60
-        for index, stop in enumerate(trip.stops, start=1):
-            station = problem.station(stop.station_id)
-            if previous is None:
-                meters = haversine_m(*trip.start_location, station.lat, station.lon) * params.haversine_factor
-                leg_distance, leg_duration = int(meters), int(meters / (params.default_avg_speed_kmh / 3.6))
-            else:
-                leg_distance, leg_duration = (
-                    matrix.distance(previous, station.id),
-                    matrix.duration(previous, station.id),
-                )
-            stop.seq = index
-            stop.distance_from_prev_m = leg_distance
-            stop.arrival_s = timing.earliest_service_start(
-                clock + leg_duration, timing.stop_windows(problem, stop), tolerance
-            )
-            stop.departure_s = stop.arrival_s + problem.unload_s(station)
-            total += leg_distance
-            clock, previous = stop.departure_s, station.id
-        depot = problem.depot(trip.depot_id)
-        if previous is not None:
-            total += matrix.distance(previous, depot.id)
-            clock += matrix.duration(previous, depot.id)
-        trip.return_s = clock
-        trip.distance_m = total
-        trip.duration_s = trip.return_s - trip.depart_s
-        return trip
-
-    monkeypatch.setattr(timing, "schedule_trip", schedule_trip)
-    return schedule_trip
+def timing_v3():
+    """Horaires hors dépôt : le vrai `timing.schedule_trip` (lot V3, intégré) fait foi."""
+    return timing.schedule_trip
 
 
 @pytest.fixture
-def rules_v2(monkeypatch):
-    """RM-05/06/07 V2 (lot V2) : les compartiments comptent `loads` + `on_board` (CONTRATS §9.3)."""
-    original = rules.check_plan
-
-    def check_plan(problem, trips, unserved=None, matrix=None):
-        seen = []
-        for trip in trips:
-            clone = copy.copy(trip)
-            clone.loads = [*trip.loads, *trip.on_board]
-            seen.append(clone)
-        return original(problem, seen, unserved, matrix)
-
-    monkeypatch.setattr(rules, "check_plan", check_plan)
-    return check_plan
+def rules_v2():
+    """RM-05/06/07 V2 : le vrai `rules.check_plan` (lot V2, intégré) compte déjà `on_board`."""
+    return rules.check_plan
