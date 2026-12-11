@@ -73,3 +73,10 @@ indiquée est codée et testée. À consolider dans `docs/QUESTIONS.md`.
 - `daily_resource_status` est écrit directement par l'ORM dans `events/service.py::mark_unavailable` : la
   fonction équivalente du lot L4 (`availability/router.py::_set_day_mark`) est privée au routeur. À
   remonter dans `availability/service.py` si l'on veut une seule écriture.
+- **Intégration du 11/12/2026** (branche `claude/tourneo-integration-1211`, avec L15) : le choix prudent de L10-26
+  est conservé. Il contredit la lecture de RM-08 par le lot L1 (`rules.py` ne somme que les livraisons
+  planifiées) : après une panne, l'alerte de pénurie compte le produit resté dans le camion en panne,
+  RM-08 non. Aucune règle n'a été changée à l'intégration ; décision attendue (`docs/PLAN.md` §10). La
+  démonstration n'est pas touchée : `run_day.py --shortage --breakdown` déclare la pénurie avant la panne
+  (chiffres de `docs/DEMO.md` J4 inchangés) ; déclarée après la panne sur ces mêmes données, une pénurie
+  à 30 000 L est refusée (`stock_below_loaded`, 33 000 L déjà chargés).
