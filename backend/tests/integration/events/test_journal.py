@@ -57,6 +57,17 @@ async def test_journal_de_la_journee(client, auth_headers, world, published, spa
     for event in items:
         assert event["type_label"] and event["summary"] and event["actor_name"], event
         assert event["day"] == DAY.isoformat() and event["occurred_at"].endswith("Z")
+        assert event["created_at"].endswith("Z")
+
+    # Heure de saisie distincte de l'heure de l'événement : panne constatée à 08:00 UTC, saisie
+    # maintenant. Le journal reste trié sur l'heure de l'événement (F6.4), pas sur la saisie.
+    assert breakdown["event"]["occurred_at"] == iso(at(8, 0))
+    assert breakdown["event"]["created_at"] != breakdown["event"]["occurred_at"]
+    listed = next(e for e in items if e["id"] == breakdown["event"]["id"])
+    assert (listed["occurred_at"], listed["created_at"]) == (
+        breakdown["event"]["occurred_at"],
+        breakdown["event"]["created_at"],
+    )
 
     by_type = {e["type"]: e for e in items}
     loading = by_type["loading_recorded"]

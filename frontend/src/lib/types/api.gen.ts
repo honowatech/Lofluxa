@@ -2732,8 +2732,15 @@ export interface components {
       /**
        * Occurred At
        * Format: date-time
+       * @description Heure de l'événement (ordre du journal).
        */
       occurred_at: string;
+      /**
+       * Created At
+       * Format: date-time
+       * @description Heure de saisie : diffère de `occurred_at` pour un événement déclaré après coup.
+       */
+      created_at: string;
       /** Actor Id */
       actor_id?: string | null;
       /** Actor Name */

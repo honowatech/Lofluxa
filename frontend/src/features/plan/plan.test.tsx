@@ -829,6 +829,7 @@ describe("Plan de tournées — version brouillon née d'un événement", () => 
     action: null,
     summary: "Camion LT-401-AA en panne à 09:30 : 2 arrêts transférés sur le camion LT-402-AB (tournée 3).",
     occurred_at: `${DAY}T08:30:00Z`,
+    created_at: `${DAY}T08:30:00Z`,
     actor_id: "user-1",
     actor_name: "Awa Dispatcher",
     plan_id: planId,

@@ -64,7 +64,12 @@ function EventRow({
   onOpenImpact: (eventId: string) => void;
 }) {
   const view = present(event, day);
-  const otherDay = todayLocal(new Date(event.occurred_at)) !== day;
+  const occurredDay = todayLocal(new Date(event.occurred_at));
+  const otherDay = occurredDay !== day;
+  // Heure de saisie, affichée seulement quand elle diffère (à la minute) de l'heure de l'événement.
+  const enteredDay = todayLocal(new Date(event.created_at));
+  const enteredTime = formatLocalTime(event.created_at);
+  const enteredApart = enteredDay !== occurredDay || enteredTime !== formatLocalTime(event.occurred_at);
   const style = TYPE_STYLE[event.type] ?? FALLBACK_STYLE;
   const Icon = style.icon;
   return (
@@ -81,6 +86,17 @@ function EventRow({
           </span>
         )}
         <span className="num text-sm font-medium tabular-nums">{formatLocalTime(event.occurred_at)}</span>
+        {enteredApart && (
+          <span
+            className="num text-xs text-muted-foreground tabular-nums"
+            title={t.feed.enteredTitle}
+            data-testid="event-entered-at"
+          >
+            {enteredDay !== occurredDay
+              ? t.feed.enteredOn(formatDate(event.created_at), enteredTime)
+              : t.feed.enteredAt(enteredTime)}
+          </span>
+        )}
       </time>
       <div className="flex flex-col items-start gap-1 pt-px">
         <Badge tone={style.tone}>

@@ -304,6 +304,7 @@ function makeEvent(
     action: typeof payload.action === "string" ? payload.action : null,
     summary,
     occurred_at: occurredAt,
+    created_at: occurredAt,
     actor_id: ACTORS[actor].id,
     actor_name: ACTORS[actor].name,
     plan_id: plan?.id ?? null,

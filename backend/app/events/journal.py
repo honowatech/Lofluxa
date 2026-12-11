@@ -11,7 +11,7 @@ import uuid
 from datetime import date
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import Page, PageParams
@@ -101,6 +101,9 @@ async def events_out(session: AsyncSession, events: list[Event]) -> list[EventOu
         versions = dict(rows.all())
     out = []
     for event in events:
+        # Heure de saisie : valeur par défaut de la base, pas encore relue juste après l'écriture.
+        if "created_at" in inspect(event).unloaded:
+            await session.refresh(event, ["created_at"])
         payload = dict(event.payload or {})
         event_type = EventType(event.type)
         actor = users.get(event.actor_id)
@@ -115,6 +118,7 @@ async def events_out(session: AsyncSession, events: list[Event]) -> list[EventOu
                 action=payload.get("action"),
                 summary=build_summary(event_type, payload),
                 occurred_at=event.occurred_at,
+                created_at=event.created_at,
                 actor_id=event.actor_id,
                 actor_name=actor.full_name if actor else None,
                 plan_id=event.plan_id,

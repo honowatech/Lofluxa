@@ -7,7 +7,9 @@ modifie une nouvelle version du plan (RM-18), recontrôlée par les règles (RM-
 
 Lecture du stock (voir docs/questions/l10-evenements.md) : `new_available_l` est le stock total du
 jour pour (dépôt, produit), comme en F2.1 et dans RM-08. Ce qui est déjà chargé en est déduit :
-stock restant = nouveau stock − volume des tournées déjà chargées. Les tournées non chargées sont
+stock restant = nouveau stock − volume des tournées déjà chargées (volume planifié au chargement
+quand une panne a depuis retiré les livraisons de la tournée : ce qui a quitté le dépôt n'y est
+plus, question L10-1). Les tournées non chargées sont
 servies dans l'ordre de leur heure de départ ; celles que le stock restant ne couvre plus
 entièrement sont « impactées ».
 """
@@ -41,7 +43,7 @@ from app.events.schemas import (
     ShortageOut,
     ShortageResolutionIn,
 )
-from app.loading.models import Loading
+from app.loading.models import Loading, LoadingLine
 from app.orders import service as orders_service
 from app.orders.models import Order
 from app.planning import service as planning_service
@@ -107,6 +109,32 @@ async def _loaded_trip_ids(session: AsyncSession, plans: list[Plan]) -> set[uuid
     return loaded
 
 
+async def _loaded_volumes(
+    session: AsyncSession, plans: list[Plan], product_id: uuid.UUID
+) -> dict[uuid.UUID, float]:
+    """Volume du produit parti (ou en partance) du dépôt pour chaque tournée chargée.
+
+    C'est le volume planifié de la tournée (L10-15), mais une tournée chargée a pu perdre ses
+    livraisons depuis : après une panne (RM-19), les arrêts non livrés partent sur la tournée de
+    remplacement, qui recharge au dépôt (L10-1), tandis que le produit chargé reste dans le camion en
+    panne. Le volume planifié au moment du chargement (`loading_lines.planned_l`) est donc retenu
+    quand il est supérieur : ce qui a quitté le dépôt n'y est plus (valeur prudente, L10-1).
+    """
+    loaded = await _loaded_trip_ids(session, plans)
+    volumes = {t.id: _volume(t, product_id) for p in plans for t in p.trips if t.id in loaded}
+    if volumes:
+        rows = await session.execute(
+            select(Loading.trip_id, func.sum(LoadingLine.planned_l))
+            .join(LoadingLine, LoadingLine.loading_id == Loading.id)
+            .where(Loading.trip_id.in_(list(volumes)), LoadingLine.product_id == product_id)
+            .group_by(Loading.trip_id)
+        )
+        for trip_id, at_loading in rows.all():
+            if at_loading is not None:
+                volumes[trip_id] = max(volumes[trip_id], float(at_loading))
+    return volumes
+
+
 async def _labels(session: AsyncSession, model: type, ids: set) -> dict:
     ids = {i for i in ids if i is not None}
     if not ids:
@@ -125,18 +153,18 @@ async def analyse(
 ) -> Analysis:
     """Tournées impactées : volume prévu > stock restant, compte tenu de ce qui est déjà chargé."""
     analysis = Analysis(stock_total_l=stock_total_l)
-    loaded_ids = await _loaded_trip_ids(session, plans)
+    loaded = await _loaded_volumes(session, plans, product_id)
     waiting: list[tuple[Plan, Trip, float]] = []
     planned_by_depot: dict[uuid.UUID, float] = {}
     for plan in plans:
         for trip in plan.trips:
-            volume = _volume(trip, product_id)
+            volume = loaded.get(trip.id, _volume(trip, product_id))
             if volume <= 0:
                 continue
             planned_by_depot[trip.depot_id] = planned_by_depot.get(trip.depot_id, 0.0) + volume
             if trip.depot_id != depot_id:
                 continue
-            if trip.id in loaded_ids:
+            if trip.id in loaded:
                 analysis.loaded_l += volume
             else:
                 waiting.append((plan, trip, volume))
