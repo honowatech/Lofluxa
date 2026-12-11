@@ -211,7 +211,8 @@ test("dispatcher : une livraison, un arrêt sauté, clôture de la tournée", as
   );
   await expect(detail.getByRole("button", { name: "Clôturer la tournée" })).toBeDisabled();
 
-  // Premier arrêt : livré, avec un quart d'heure de retard et un volume légèrement inférieur.
+  // Premier arrêt : livré, avec un quart d'heure de retard et 90 % du volume de sa première commande —
+  // sous le seuil « entièrement livrée » de L6 (98 % : tolérance de chargement de 2 %).
   const [firstStop, ...others] = trip.stops;
   const first = detail.getByTestId(`stop-${firstStop.seq}`);
   await first
@@ -221,7 +222,9 @@ test("dispatcher : une livraison, un arrêt sauté, clôture de la tournée", as
     .getByRole("textbox", { name: `Départ réel, arrêt ${firstStop.seq}` })
     .fill(localTime(firstStop.planned_arrival_at, 52));
   const volume = first.getByRole("textbox", { name: /Volume livré/ }).first();
-  await volume.fill(String(firstStop.deliveries[0].planned_l - 150));
+  const partialLine = firstStop.deliveries[0];
+  const partialL = Math.floor(partialLine.planned_l * 0.9);
+  await volume.fill(String(partialL));
   if (others.length > 0) {
     // Arrêt suivant : formulaire « sauté » ouvert pour la capture.
     await detail
@@ -235,6 +238,23 @@ test("dispatcher : une livraison, un arrêt sauté, clôture de la tournée", as
   }
   await first.getByRole("button", { name: "Enregistrer la livraison" }).click();
   await expect(first.getByText("Livré", { exact: true })).toBeVisible();
+
+  // Livraison partielle, d'après le vrai comportement de L6 : la commande repasse « confirmée », l'écran
+  // l'annonce sur la ligne (et par une notification), et l'annonce survit à un rechargement (GET /plans).
+  await expect(page.getByText("Commande livrée en partie : reliquat à replanifier.")).toBeVisible();
+  await expect(first.getByTestId("partial")).toHaveCount(1);
+  await expect(first.getByTestId("partial")).toHaveText("Livrée en partie : reliquat à replanifier");
+  const orders = await call<{
+    items: { id: string; status: string; requested_l: number; delivered_l: number; remaining_l: number }[];
+  }>(`/orders?day=${day}&limit=500`, { token: seed.adminToken });
+  const order = orders.items.find((item) => item.id === partialLine.order_id);
+  expect(order).toMatchObject({ status: "confirmed", delivered_l: partialL });
+  // Reliquat (RM-16) : ce qui n'a pas été livré reste à planifier.
+  expect(order?.remaining_l).toBeCloseTo((order?.requested_l ?? 0) - partialL, 1);
+  await page.reload();
+  await expect(detail.getByTestId(`stop-${firstStop.seq}`).getByTestId("partial")).toHaveText(
+    "Livrée en partie : reliquat à replanifier",
+  );
   // L'heure saisie est à la minute, l'heure prévue a des secondes : le retard attendu est recalculé.
   const typed = Math.floor((Date.parse(firstStop.planned_arrival_at) + 15 * 60_000) / 60_000) * 60_000;
   const lateMinutes = Math.round((typed - Date.parse(firstStop.planned_arrival_at)) / 60_000);

@@ -249,6 +249,31 @@ test("dispatcher : panne d'un camion à deux tournées → enchaînement → nou
   );
   await shot(page, "l13-12-journal-reaffectation-resultat");
 
+  // Journée (L11), contre la vraie API : la version née de la panne, restée en brouillon parce qu'elle garde
+  // une violation bloquante, est annoncée par le bandeau `pending_draft`, en tête des alertes.
+  const draftHref = await dialog.getByRole("link", { name: "Ouvrir le plan (v2)" }).getAttribute("href");
+  const draftId = new URL(draftHref ?? "", "http://x").searchParams.get("plan");
+  const journee = await dispatcher.context.newPage();
+  await journee.goto(`/journee?day=${day}`);
+  const alerts = journee.getByTestId("day-alerts");
+  const banner = alerts.locator(":scope > *").first();
+  await expect(banner).toContainText("Version 2 du plan en brouillon, non publiée");
+  await expect(banner).toContainText(
+    /Version 2 en attente de publication : \d+ violations? bloquantes? à corriger/,
+  );
+  await expect(banner.getByRole("link", { name: /Ouvrir le brouillon/ })).toHaveAttribute(
+    "href",
+    `/plan?plan=${draftId}&day=${day}`,
+  );
+  // Pas de doublon dans la liste des alertes ; le terrain suit toujours la version 1 publiée.
+  await expect(
+    alerts.getByRole("region", { name: "Alertes du jour" }).getByText(/en attente de publication/),
+  ).toHaveCount(0);
+  // Le bandeau mène au brouillon, avec ses violations bloquantes.
+  await banner.getByRole("link", { name: /Ouvrir le brouillon/ }).click();
+  await expect(journee).toHaveURL(new RegExp(`/plan\\?plan=${draftId}`));
+  await journee.close();
+
   // Enchaînement : même assistant, à l'étape du remplaçant, sur la version de travail.
   await others.getByRole("button", { name: `Traiter la tournée n° ${later.seq}` }).click();
   await expect(
