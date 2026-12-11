@@ -5,8 +5,9 @@
  *   1. API joignable, base de données et Redis en état ;
  *   2. limitation de débit désactivée (`TOURNEO_RATE_LIMIT_ENABLED=false`) : la suite se connecte bien plus
  *      de 10 fois par minute depuis une seule adresse ;
- *   3. worker Celery à l'écoute : calcul de plan, recalcul et rejeu sont des tâches de fond ;
- *   4. données communes en place (`l9-seed.ts`).
+ *   3. worker Celery à l'écoute : calcul de plan, recalcul et rejeu sont des tâches de fond.
+ *
+ * Aucune donnée n'est préparée ici : chaque lot crée ses propres données (dépôts compris) par l'API.
  *
  * Mise en route : voir `frontend/README.md`, section « Parcours de bout en bout ».
  */
@@ -16,7 +17,6 @@ import { fileURLToPath } from "node:url";
 import { expect, test as setup } from "@playwright/test";
 
 import { API } from "./auth";
-import { seedCommon } from "./l9-seed";
 
 const BACKEND = fileURLToPath(new URL("../../backend", import.meta.url));
 const START_API =
@@ -78,8 +78,4 @@ setup("worker Celery à l'écoute", async () => {
     "Aucun worker Celery ne répond : les calculs de plan resteraient en attente.\n" +
       `Démarrez-le dans un autre terminal :\n  ${START_WORKER}\n\nRéponse de « celery inspect ping » :\n${output.trim()}`,
   ).toBe(true);
-});
-
-setup("données communes aux parcours (dépôts du fichier modèle)", async () => {
-  console.log(`  ${await seedCommon()}`);
 });

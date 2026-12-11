@@ -33,8 +33,16 @@ async function getSession(request: APIRequestContext) {
 /** Supprime par l'API les lignes dont le code est dans la liste (nettoyage). */
 async function removeByCode(request: APIRequestContext, resource: "stations" | "depots", codes: string[]) {
   const headers = { Authorization: `Bearer ${(await getSession(request)).access_token}` };
-  const page = await (await request.get(`${API}/${resource}?limit=500`, { headers })).json();
-  for (const row of page.items as { id: string; code: string }[]) {
+  // Toutes les pages sont lues d'abord (supprimer en cours de lecture décalerait les suivantes).
+  const rows: { id: string; code: string }[] = [];
+  for (let offset = 0; ; offset += 200) {
+    const page = await (
+      await request.get(`${API}/${resource}?limit=200&offset=${offset}`, { headers })
+    ).json();
+    rows.push(...(page.items as typeof rows));
+    if (page.items.length === 0 || offset + page.items.length >= page.total) break;
+  }
+  for (const row of rows) {
     if (codes.includes(row.code)) await request.delete(`${API}/${resource}/${row.id}`, { headers });
   }
 }
@@ -48,6 +56,19 @@ async function login(page: Page) {
   await page.goto("/journee");
   await expect(page.getByTestId("user-menu")).toBeVisible();
   await expect(page.getByTestId("mocks-badge")).toHaveCount(0);
+}
+
+/**
+ * Ligne d'un code dans un tableau de référentiel, quelle que soit la page : la base des parcours est partagée
+ * et peut contenir plus de lignes qu'une page n'en montre (ex. jeu `demo_douala` chargé en plus). La
+ * recherche locale du tableau ramène la ligne en première page ; on ne suppose rien sur l'ordre des codes.
+ */
+async function searchRow(page: Page, grid: string, code: string) {
+  const search = page.getByRole("searchbox");
+  await search.fill(code);
+  const table = page.getByRole("grid", { name: grid });
+  await expect(table.getByRole("gridcell", { name: code, exact: true })).toBeVisible();
+  return table.getByRole("row").filter({ hasText: code });
 }
 
 test.describe.configure({ mode: "serial" });
@@ -71,8 +92,7 @@ test("créer un dépôt et une station, les voir dans le tableau et sur la carte
   await dialog.getByLabel(/^Longitude/).fill("9,7083");
   await dialog.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText(`« ${DEPOT.name} » créé`)).toBeVisible();
-  const depots = page.getByRole("grid", { name: "Dépôts" });
-  await expect(depots.getByRole("gridcell", { name: DEPOT.code, exact: true })).toBeVisible();
+  await searchRow(page, "Dépôts", DEPOT.code);
   await expect(
     page.getByRole("figure", { name: "Dépôts" }).locator(".tn-marker--depot").first(),
   ).toBeVisible();
@@ -112,7 +132,7 @@ test("créer un dépôt et une station, les voir dans le tableau et sur la carte
   expect(body.tanks[0]).toMatchObject({ capacity_l: 30000, safety_stock_l: 3000 });
 
   const stations = page.getByRole("grid", { name: "Stations" });
-  const row = stations.getByRole("row").filter({ hasText: STATION.code });
+  const row = await searchRow(page, "Stations", STATION.code);
   await expect(row).toContainText(STATION.name);
   await expect(row).toContainText("30 000 L");
   // Carte : le marqueur de la station créée existe, et le survol de la ligne le met en évidence.
@@ -121,8 +141,7 @@ test("créer un dépôt et une station, les voir dans le tableau et sur la carte
   await row.hover();
   await expect(marker).toHaveClass(/tn-marker--selected/);
 
-  // Recherche et tri locaux (l'API n'a pas de tri).
-  await page.getByRole("searchbox").fill(STATION.code);
+  // Recherche locale (l'API n'a pas de tri) : seule la station créée reste, en-tête compris.
   await expect(stations.getByRole("row")).toHaveCount(2);
 });
 
@@ -167,11 +186,9 @@ test("importer le fichier modèle des stations : prévisualiser puis appliquer",
     await dialog.getByRole("button", { name: /^Appliquer \d+ lignes?$/ }).click();
     await expect(page.getByText(/Import appliqué/)).toBeVisible();
     await expect(dialog).toBeHidden();
-    // Les stations importées sont dans le tableau (rafraîchi après application).
-    const stations = page.getByRole("grid", { name: "Stations" });
-    for (const code of importedCodes) {
-      await expect(stations.getByRole("gridcell", { name: code, exact: true })).toBeAttached();
-    }
+    // Les stations importées sont dans le tableau (rafraîchi après application), sur quelque page que ce soit.
+    for (const code of importedCodes) await searchRow(page, "Stations", code);
+    await page.getByRole("searchbox").fill("");
     await page.getByRole("button", { name: "Importer" }).click();
   } else {
     await expect(dialog.getByRole("button", { name: "Rien à appliquer" })).toBeDisabled();

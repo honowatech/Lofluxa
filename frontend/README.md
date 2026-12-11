@@ -41,11 +41,16 @@ cd frontend && pnpm e2e
 - Si aucune API ne tourne, Playwright la lance lui-même avec cette variable ; **une API déjà lancée garde son
   propre réglage**. Le worker n'est jamais lancé par Playwright.
 - **Contrôle préalable** (`e2e/prerequis.setup.ts`) : avant le premier parcours, la suite vérifie que l'API
-  répond (base et Redis compris), que la limitation de débit est bien désactivée et qu'un worker Celery
   répond. S'il manque quelque chose, aucun parcours n'est lancé et le message donne la commande à exécuter.
-- `pnpm e2e` sans argument (`e2e/run.mjs`) enchaîne les parcours groupe par groupe, dans un ordre compatible
-  avec leurs jeux d'essai (Comparaison, Journée / Commandes, Plan, Chargement / Suivi / Journal, puis socle).
-  Avec des arguments (`pnpm e2e e2e/login.e2e.ts`, `-g "…"`, `--headed`), ils sont transmis à Playwright.
+  Il ne prépare aucune donnée.
+- `pnpm e2e` sans argument (`e2e/run.mjs`) lance tous les parcours en une fois, **sans ordre imposé**
+  (ordre alphabétique des fichiers). Avec des arguments (`pnpm e2e e2e/login.e2e.ts`, `-g "…"`, `--headed`),
+  ils sont transmis à Playwright.
+- **Règles d'un jeu d'essai** (ce qui permet de se passer d'ordre) : chaque lot crée ses propres données par
+  l'API, **dépôts compris**, avec un préfixe à son nom (`L11-…`, `L13 …`) et rejouables sur une base déjà
+  remplie (recherche avant création) ; il travaille sur ses propres jours et y neutralise, si son calcul
+  l'exige, les ressources des autres lots ; il ne suppose jamais qu'une ligne est en première page d'un
+  tableau (recherche du tableau, ou lecture de toutes les pages de l'API).
 - **Connexion dans un parcours** : `e2e/auth.ts`, commun à tous les lots.
 
   ```ts

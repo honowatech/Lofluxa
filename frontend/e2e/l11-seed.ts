@@ -6,10 +6,11 @@
  * peut être confondu avec les données d'un autre lot, et tout est rejouable sur une base déjà remplie
  * (chaque création est précédée d'une recherche par code, immatriculation ou nom).
  *
- * Les dépôts ne sont pas créés ici : un dépôt de plus ajouterait une ligne à la grille des stocks de tous les
- * parcours. Ceux du jeu commun (`l9-seed.ts`, vérifiés par `prerequis.setup.ts`) suffisent.
+ * Le dépôt du jeu fictif est créé ici aussi (`L11-SCDP-DLA`), comme le font les autres lots : les parcours
+ * L11 ne dépendent plus d'un dépôt importé par le contrôle préalable et passent dans n'importe quel ordre.
+ * Les parcours saisissent le stock de tous les dépôts de la grille, quel qu'en soit le nombre.
  *
- * Contenu : le jeu fictif `data/fixtures/demo_douala` (12 stations de Douala avec cuves, 4 camions, 5 chauffeurs),
+ * Contenu : le jeu fictif `data/fixtures/demo_douala` (1 dépôt, 12 stations de Douala avec cuves, 4 camions, 5 chauffeurs),
  * complété par un camion en panne et trois chauffeurs non affectables (permis expiré, habilitation expirée,
  * congé) pour illustrer RM-03 et RM-04.
  */
@@ -98,6 +99,14 @@ async function ensureAccount(admin: Api, credentials: Credentials, role: string,
 }
 
 interface DemoProblem {
+  depots: {
+    code: string;
+    name: string;
+    lat: number;
+    lon: number;
+    avg_wait_min: number;
+    max_loadings_per_truck_day: number;
+  }[];
   stations: {
     id: string;
     code: string;
@@ -169,6 +178,24 @@ export async function seedL11(): Promise<Seed> {
 
   const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat"];
   const opening_hours = { ...Object.fromEntries(weekdays.map((d) => [d, [["06:00", "18:00"]]])), sun: [] };
+
+  // Dépôt du lot (celui du jeu fictif, préfixé) : les calculs L11 n'ont besoin d'aucun dépôt d'un autre lot.
+  const depots = new Set((await admin.all("/depots")).map((d) => d.code as string));
+  for (const depot of demo.depots) {
+    const code = `${TAG}${depot.code}`;
+    if (depots.has(code)) continue;
+    await admin.call("POST", "/depots", {
+      code,
+      name: `${depot.name} (L11)`,
+      operator: "scdp",
+      lat: depot.lat,
+      lon: depot.lon,
+      opening_hours: { ...opening_hours, sun: [["06:00", "18:00"]] },
+      avg_wait_min: depot.avg_wait_min,
+      max_loadings_per_truck_day: depot.max_loadings_per_truck_day,
+      active: true,
+    });
+  }
   for (const station of demo.stations) {
     const code = `${TAG}${station.code}`;
     if (stations.has(code)) continue;
