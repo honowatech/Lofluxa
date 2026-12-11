@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fr } from "@/i18n/fr";
-import { dayBoundsUtc, EMPTY, formatDateTime, formatLiters, formatSigned } from "@/lib/format";
+import { addDays, dayBoundsUtc, EMPTY, formatDateTime, formatLiters, formatSigned } from "@/lib/format";
 import { useDepotRefs, useProductRefs, useStockMovements, useTruckRefs } from "@/lib/stock/api";
 import {
   STOCK_MOVEMENT_KINDS,
@@ -28,6 +28,7 @@ import {
 } from "./movementParts";
 
 const t = fr.screens.stock.movements;
+const HISTORY_DAYS = 6;
 const f = t.filters;
 
 const th = "sticky top-0 border-b bg-muted px-3 py-1.5 text-left text-xs font-semibold text-foreground/70";
@@ -93,7 +94,8 @@ export function MovementsTab({
     productId: "",
     truckId: "",
     kind: initialKind ?? "",
-    from: day,
+    // Une semaine d'historique jusqu'au jour J.
+    from: addDays(day, -HISTORY_DAYS),
     to: day,
   };
   const [filters, setFilters] = useState<FilterState>(initial);

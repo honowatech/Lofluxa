@@ -16,8 +16,8 @@ export const stockTexts = {
     day: "Jour de l'instant",
     time: "Heure de l'instant",
     now: "Maintenant",
-    previousDay: "Jour précédent",
-    nextDay: "Jour suivant",
+    previousDay: "Instant : jour précédent",
+    nextDay: "Instant : jour suivant",
     invalid: "Heure invalide (HH:MM)",
     projection: (when: string) =>
       `Projection au ${when} : déplaçable projeté = déplaçable constaté maintenant + réceptions prévues avant cet instant − chargements planifiés non réalisés (RS-07).`,
