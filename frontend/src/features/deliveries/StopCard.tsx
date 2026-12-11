@@ -119,19 +119,22 @@ export function StopCard({
               actual_l: volumes[line.order_id] as number,
             })),
           };
-    record.mutate(input, {
-      onSuccess: (result) => {
+    // `mutateAsync` et non les rappels de `mutate` : ceux-ci ne sont pas appelés si la carte est remontée
+    // pendant le rechargement qui suit l'enregistrement (constaté contre la vraie API : ni confirmation, ni
+    // annonce « livrée en partie »). La promesse, elle, se résout toujours.
+    record.mutateAsync(input).then(
+      (result) => {
         notify.success(form === "skip" ? t.stop.skipped(stop.seq) : t.stop.saved(stop.seq));
         if (result.deliveries.some((line) => isPartial(result, line))) notify.warning(t.stop.partialNotice);
         setMode("view");
         setSubmitted(false);
       },
       // L'explication reste lisible même si le rechargement referme le formulaire (tournée clôturée ailleurs…).
-      onError: (failure) =>
+      (failure: unknown) =>
         isApiError(failure) && t.errors[failure.code]
           ? notify.error(t.errors[failure.code], failure.message)
           : notify.apiError(failure, t.stop.failed),
-    });
+    );
   };
 
   const delay =
