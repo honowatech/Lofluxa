@@ -322,3 +322,24 @@ d'une invalidation) peut exister ailleurs : non recherché.
 
 Environnement : serveur PostgreSQL mis à jour par `apt` puis redémarré (PostGIS compilé pour une version plus
 récente), hors dépôt, comme au §10.
+
+## 11. Version 2 : stock dans le temps, pannes, multi-jours (lancée le 11/12/2026)
+
+Décision du responsable (réponse à L10-26, M17 restant ouverte) : `docs/SPEC_V2_Stock_Temps.md`. Interfaces :
+`docs/CONTRATS.md` §9. Branche de base : `claude/tourneo-v2-stock-temps` (= `claude/tourneo-lot-ecrans-1211`
++ addendum, contrats et socle V2 : énumérations, paramètre `transfer_time_min`, champs du domaine, gabarit
+`app/stock/service.py`). Les six lots partent de cette base, en parallèle ; chacun ne modifie que ses fichiers
+et simule les autres par les contrats.
+
+| Lot | Branche | Périmètre | Fichiers possédés |
+|---|---|---|---|
+| V1 Stock | `claude/tourneo-v1-stock` | Registre des mouvements, trois stocks, inventaires et écarts, réceptions prévues, annulations, projection RS-07, produit à bord, conservation RS-06 ; reprise des saisies existantes en inventaires ; écran-API Disponibilité compatible ; appels depuis chargement et livraison ; alertes `stock_variance`, `receipt_overdue` | `app/stock/*`, `app/availability/service.py` et `schemas.py` (partie stocks dépôt), `app/loading/service.py` (appels seulement), migration `v1_stock_mouvements`, `tests/**/stock/*` |
+| V2 Règles | `claude/tourneo-v2-regles-stock` | RM-08 V2, RM-05/06/07 avec produit à bord, alerte de pénurie RS-08 (plus de refus `stock_below_loaded`) | `app/planning/violations/rules.py`, `app/events/shortage.py`, leurs tests |
+| V3 Moteur | `claude/tourneo-v3-moteur-transit` | Horaires et moteur : départ hors dépôt, tournée sans chargement, produit à bord (RJ-03), transbordement (durée) ; `mapping.py` alimenté par le stock (RS-09) | `app/planning/timing.py`, `app/planning/engine/*`, `app/planning/mapping.py`, tests moteur |
+| V4 Pannes | `claude/tourneo-v4-pannes` | Quatre options de panne RP-01 à RP-04, lieu RP-05, remise en service RP-06, issue du produit à bord RS-11, alerte RS-12 | `app/events/service.py`, `schemas.py`, `router.py` (hors pénurie), route `/trucks/{id}/…`, alerte dans `app/comparison/dashboard.py` (minimum), tests |
+| V5 Multi-jours | `claude/tourneo-v5-multi-jours` | Indisponibilités avec début et fin (RJ-02), commandes à replanifier (RJ-04), enchaîneur de journées `scripts/demo/run_days.py` (RJ-06) et premiers scénarios | `app/availability/periods.py`, `app/orders/*` (report), migration `v5_periodes`, `scripts/demo/run_days.py`, `tests/e2e/test_multi_jours_*.py` |
+| V6 Interface | `claude/tourneo-v6-interface` | Écrans : stocks (trois stocks, mouvements, inventaire, réceptions), assistant de panne à quatre options, issue du produit à bord, alertes, navigation dans le temps et projections | `frontend/src/features/availability/*`, `events/*`, `deliveries/*`, `day/*` (alertes), nouvelles pages ; doublures MSW selon `CONTRATS.md` §9.2 |
+
+Migrations : `down_revision = "l4_depot_stock_effacable"` (têtes multiples fusionnées à l'intégration).
+Intégration (session principale) : ordre V1 → V3 → V2 → V4 → V5 → V6, puis scénarios multi-jours complets
+avec RS-06 à chaque étape, deux passes des parcours de navigateur, mise à jour de `docs/DEMO.md`.

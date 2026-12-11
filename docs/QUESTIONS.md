@@ -113,3 +113,9 @@ Décisions internes au prototype, sans incidence sur les règles métier d'OLA (
 | S6 | RM-11 : la durée de service court-elle depuis l'arrivée au dépôt ou depuis le départ du dépôt ? La spec dit « départ dépôt → retour dépôt ». | Durée = retour − départ du dépôt (attente et chargement exclus). À confirmer avec OLA. |
 | S7 | RM-16 : la part non livrée d'une commande partielle « reste `confirmed` », mais une commande n'a qu'un statut. | Tranché par le lot L5 : reliquat = demandé − planifié dans les plans publiés (pour un arrêt livré, volume réellement livré plafonné au planifié, L5-36) ; une commande entièrement planifiée passe `planned`, une commande partielle reste `confirmed` et son reliquat est repris au calcul suivant. |
 | S8 | RM-03 : que faire d'un chauffeur dont la date d'expiration du permis ou de l'habilitation n'est pas renseignée, ou sans habilitation matières dangereuses ? | Date non renseignée : non bloquant. Habilitation absente (`hazmat_cert = false`) : non affectable. À confirmer avec OLA. |
+
+## Tranché le 11/12/2026
+
+| Sujet | Décision | Détail |
+|---|---|---|
+| Produit resté dans un camion en panne (L10-26), devenir du produit (L10-1), statut du camion en panne (L10-3) | Stock déplaçable / en transit / réel ; RM-08 et pénurie sur le déplaçable ; issue du produit à bord choisie par le dispatcher ; quatre options de panne ; indisponibilité jusqu'à remise en service ; multi-jours | `docs/SPEC_V2_Stock_Temps.md` |

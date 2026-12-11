@@ -12,6 +12,7 @@
   "loading_tolerance_pct": 2.0,
   "window_tolerance_min": 30,
   "partial_delivery_min_pct": 50.0,
+  "transfer_time_min": 45,
   "day_start_time": "06:00",
   "timezone": "Africa/Douala",
   "objective_distance_weight": 1.0,

@@ -1,13 +1,14 @@
 # Tournéo — conventions de développement
 
 Prototype de planification des tournées carburant pour OLA Energy Cameroun.
-**À lire avant tout travail** : `docs/SPEC_MVP_Tourneo.md` (périmètre strict), `docs/PLAN.md` (lots, vagues,
+**À lire avant tout travail** : `docs/SPEC_MVP_Tourneo.md` (périmètre), `docs/SPEC_V2_Stock_Temps.md` (addendum V2 : il l'emporte sur la spec MVP et lève deux exclusions de sa section 4), `docs/PLAN.md` (lots, vagues,
 qui possède quels fichiers), `docs/CONTRATS.md` (interfaces entre modules).
 
 ## Règles impératives (spec §0)
 
 - Code : identifiants en **anglais** ; commentaires, messages d'interface, messages d'erreur et documentation en **français**.
-- Ne rien implémenter de la section 4 de la spec (hors périmètre), même si c'est « facile ».
+- Ne rien implémenter de la section 4 de la spec (hors périmètre), même si c'est « facile » — sauf ce que lève l'addendum V2
+  (réconciliation de stock et gestion sur plusieurs jours).
 - Ne jamais inventer une règle métier absente de la spec : poser la question dans `docs/questions/<lot>.md`
   (un fichier par lot pour éviter les conflits de fusion), adopter une valeur par défaut raisonnable, continuer.
 - Chaque règle métier RM-xx a un test unitaire qui la cite par son identifiant : `test_RM_07_compartiment_mono_produit`.

@@ -80,3 +80,8 @@ indiquée est codée et testée. À consolider dans `docs/QUESTIONS.md`.
   démonstration n'est pas touchée : `run_day.py --shortage --breakdown` déclare la pénurie avant la panne
   (chiffres de `docs/DEMO.md` J4 inchangés) ; déclarée après la panne sur ces mêmes données, une pénurie
   à 30 000 L est refusée (`stock_below_loaded`, 33 000 L déjà chargés).
+
+**Décision du responsable, 11/12/2026 (L10-26, L10-1, L10-3)** : trois stocks (déplaçable, en transit, réel),
+RM-08 et l'alerte de pénurie sur le déplaçable, issue explicite du produit à bord, quatre options de panne
+(rechargement, transbordement, dépannage, perte), indisponibilité jusqu'à remise en service, gestion sur plusieurs
+jours. Voir `docs/SPEC_V2_Stock_Temps.md` ; mise en œuvre : `docs/PLAN.md` §11.

@@ -96,3 +96,58 @@ normalisées dans `report`) → `POST /imports/{batch_id}/apply`.
   (`admin` passe partout, `manager` en lecture seule).
 - Chaque ressource en lecture renvoie les libellés utiles à l'affichage (ex. une tournée renvoie
   `truck_plate`, `driver_name`, `depot_code` en plus des identifiants) pour éviter les requêtes en cascade.
+
+## 9. Addendum V2 — stock dans le temps, pannes, multi-jours (`docs/SPEC_V2_Stock_Temps.md`)
+
+Posé par la session principale le 11/12/2026 ; aucun lot V ne modifie cette section sans le signaler.
+
+### 9.1 Socle déjà en place
+- Énumérations (`app/core/enums.py`) : `StockMovementKind`, `StockMovementStatus`, `BreakdownOption`,
+  `OnBoardOutcome` ; nouveaux `EventType` : `stock_count`, `stock_receipt`, `on_board_outcome`, `truck_repaired`.
+- Paramètre `transfer_time_min` (45 min, RP-02) dans `DEFAULTS` et `Params`.
+- Domaine du moteur (`app/planning/domain.py`), valeurs par défaut = comportement MVP :
+  - `TripD.start_location: (lat, lon) | None` — départ hors dépôt (RP-02, RP-03, RJ-03) ; `None` = dépôt ;
+  - `TripD.loads_at_depot: bool = True` — `False` : ni attente ni chargement au dépôt (RP-02, reprise RP-03) ;
+  - `TripD.on_board: list[CompartmentLoadD]` — produit déjà à bord au départ, en plus de `loads` ;
+  - `PlanningProblem.depot_stocks` = **déplaçable projeté** disponible pour le plan (RS-09) ;
+  - `PlanningProblem.on_board: {truck_id: [CompartmentLoadD]}` et `truck_positions: {truck_id: (lat, lon)}`.
+  Chronologie d'une tournée hors dépôt : `start_s` = arrivée au point de départ ; `depart_s` = `start_s`
+  (+ `transfer_time_min` si transbordement) ; RM-11 compte toujours `return_s − depart_s`.
+- Module `app/stock/service.py` : gabarits (lot V1) — `record_movement`, `record_count`, `depot_stock`,
+  `depot_stocks`, `projected_movable` (**fonction unique** de RM-08 V2, de l'alerte de pénurie et du moteur),
+  `on_board`, `settle_on_board`, `conservation_gap` ; structures `DepotStockView`, `OnBoardLine`, `MovementIn`.
+
+### 9.2 API (préfixe `/api/v1`, listes paginées `Page[T]`)
+
+| Lot | Méthode et chemin | Corps → réponse |
+|---|---|---|
+| V1 | `GET /stock/depots?at=` | → `Page[DepotStockOut]` : `depot_id, depot_code, product_id, product_code, at, movable_l, in_transit_l, real_l, last_count_at, last_count_variance_l, planned_receipts_l` |
+| V1 | `GET /stock/movements?depot_id=&product_id=&truck_id=&kind=&from=&to=` | → `Page[StockMovementOut]` (`id, kind, status, occurred_at, created_at, product_code, volume_l, depot_code, truck_plate, compartment_position, to_truck_plate, station_code, trip_id, event_id, cancels_id, reason, variance_l, actor_name`) |
+| V1 | `POST /stock/counts` (supply, admin) | `{depot_id, product_id, movable_l, occurred_at?}` → `{movement_id, variance_l}` |
+| V1 | `POST /stock/receipts` (supply, admin) | `{depot_id, product_id, volume_l, expected_at}` → `StockMovementOut` (`planned`) |
+| V1 | `POST /stock/receipts/{id}/confirm` | `{volume_l, occurred_at}` → `StockMovementOut` (`done`) |
+| V1 | `POST /stock/movements/{id}/cancel` | `{reason}` → `StockMovementOut` (le mouvement `adjustment`) |
+| V1 | `GET /stock/on-board?at=&truck_id=&unsettled=` | → `Page[OnBoardOut]` : `truck_id, truck_plate, compartment_id, compartment_position, product_code, origin_depot_code, volume_l, since, trip_id, unsettled` |
+| V1 | `GET/PUT /availability/depot-stocks?day=` (existant) | Compatible. `PUT` = inventaires (`occurred_at` = maintenant, ou `occurred_at` fourni). `GET` ajoute `movable_l, in_transit_l, real_l, last_count_variance_l, planned_receipts_l`. Ne refuse plus jamais une saisie inférieure au chargé (RS-08). |
+| V4 | `GET /events/breakdown-options?trip_id=&occurred_at=&lat=&lon=` | → les quatre options (`BreakdownOption`), chacune : `available, reason_unavailable, replacement_truck_candidates[], affected_stops[], on_board[], violations[], summary` |
+| V4 | `POST /events/truck-breakdown` (existant) | + `option` (défaut `reload_at_depot`), `location {lat, lon}?`, `repair_delay_min?` (RP-03), `transfer_truck_id?` et `compartment_map?` (RP-02), `loss_reason?` (RP-04) |
+| V4 | `POST /trucks/{id}/repaired` | `{occurred_at}` → remise en service (RP-06), événement `truck_repaired` |
+| V4 | `POST /trucks/{id}/on-board/settle` | `{outcome, compartment_ids?, depot_id?, to_truck_id?, to_compartments?, reason?, occurred_at?}` → mouvements créés + événement `on_board_outcome` |
+| V5 | `GET /availability/periods?resource=truck|driver&id=&from=&to=` / `POST` / `PATCH /{id}` (fin) | indisponibilités avec début et fin ouverte (RJ-02) |
+| V5 | `GET /orders/to-replan?day=` | → `Page[OrderOut]` + `origin_day`, `age_days`, `reason` (RJ-04) |
+| V5 | `POST /orders/replan` | `{order_ids, day}` → commandes reconfirmées sur `day` |
+
+Alertes nouvelles (Journée, tableau de bord, cloche) : `on_board_unsettled` (RS-12, lot V4),
+`stock_variance` (écart d'inventaire RS-02, lot V1), `receipt_overdue` (réception prévue non confirmée, lot V1).
+
+### 9.3 Appels entre lots
+- Chargement (lot L6, `app/loading/service.py`) → `stock.record_movement(kind=loading)` à l'enregistrement d'un
+  bon (un mouvement par ligne, volume observé) ; livraison d'un arrêt → `kind=delivery`. **Appels posés par V1.**
+- `app/planning/mapping.py` (lot V3) remplit `depot_stocks` avec `projected_movable(..., exclude_plan_ids=lignée)`
+  à l'heure de départ du premier chargement possible du jour, et `on_board` / `truck_positions` avec `on_board`.
+- RM-08 V2 (`rules.py`, lot V2) ne compte que les livraisons des tournées dont le chargement n'est pas fait ;
+  RM-05/06/07 comptent `loads` + `on_board`.
+- Alerte de pénurie (`app/events/shortage.py`, lot V2) : même calcul via `projected_movable`.
+- Pannes (lot V4) → `stock.settle_on_board` / `record_movement(transfer|loss)` ; indisponibilité RP-06 via
+  `app/availability/periods.py` (lot V5) : `open_period(resource, id, start, reason, event_id)` /
+  `close_period(resource, id, end)`.

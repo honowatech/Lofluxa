@@ -135,6 +135,47 @@ class EventType(StrEnum):
     REPLAN = "replan"
     LOADING_RECORDED = "loading_recorded"
     DELIVERY_RECORDED = "delivery_recorded"
+    STOCK_COUNT = "stock_count"  # inventaire avec écart (RS-02)
+    STOCK_RECEIPT = "stock_receipt"  # réception prévue ou réalisée (RS-03)
+    ON_BOARD_OUTCOME = "on_board_outcome"  # issue du produit à bord (RS-11)
+    TRUCK_REPAIRED = "truck_repaired"  # remise en service (RP-06)
+
+
+class StockMovementKind(StrEnum):
+    """Nature d'un mouvement de stock (addendum V2, §2)."""
+
+    COUNT = "count"  # inventaire Supply du stock déplaçable (RS-01, RS-02)
+    RECEIPT = "receipt"  # réception au dépôt (RS-03)
+    LOADING = "loading"  # dépôt → compartiment
+    DELIVERY = "delivery"  # compartiment → station
+    RETURN = "return"  # compartiment → dépôt (retour en cuve, RS-11)
+    TRANSFER = "transfer"  # compartiment → compartiment d'un autre camion (RS-11, RP-02)
+    LOSS = "loss"  # compartiment → extérieur (RS-11, RP-04)
+    ADJUSTMENT = "adjustment"  # annulation d'un mouvement (RS-05)
+
+
+class StockMovementStatus(StrEnum):
+    PLANNED = "planned"  # réception prévue (RS-03) : ne compte que dans les projections
+    DONE = "done"
+    CANCELLED = "cancelled"  # annulé par un mouvement `adjustment` (RS-05)
+
+
+class BreakdownOption(StrEnum):
+    """Options proposées à la déclaration d'une panne (addendum V2, §5)."""
+
+    RELOAD_AT_DEPOT = "reload_at_depot"  # RP-01
+    TRANSFER_ON_SITE = "transfer_on_site"  # RP-02
+    REPAIR_ON_SITE = "repair_on_site"  # RP-03
+    LOSS = "loss"  # RP-04
+
+
+class OnBoardOutcome(StrEnum):
+    """Issue du produit à bord non soldé (RS-11)."""
+
+    RETURN = "return"
+    TRANSFER = "transfer"
+    LOSS = "loss"
+    KEEP = "keep"
 
 
 class ImportKind(StrEnum):

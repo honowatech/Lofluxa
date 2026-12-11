@@ -47,6 +47,7 @@ class Params:
     loading_tolerance_pct: float = 2.0  # RM-13
     window_tolerance_min: int = 30  # RM-10
     partial_delivery_min_pct: float = 50.0  # RM-16
+    transfer_time_min: int = 45  # RP-02 (addendum V2)
     day_start_time: str = "06:00"
     timezone: str = "Africa/Douala"
     # Fonction objectif (§7.3), en « kilomètres équivalents »
@@ -233,6 +234,13 @@ class TripD:
     loads: list[CompartmentLoadD] = field(default_factory=list)
     locked: bool = False  # RM-17
     ref: str | None = None  # identifiant base (trips.id) si le plan est persisté
+    # Addendum V2 (§5, §6). Valeurs par défaut = comportement MVP : départ du dépôt après chargement.
+    # Point de départ hors dépôt (lieu de la panne, RP-02 / RP-03 ; position du camion, RJ-03) : (lat, lon).
+    start_location: tuple[float, float] | None = None
+    # False : pas de chargement au dépôt (transbordement RP-02, reprise après dépannage RP-03).
+    loads_at_depot: bool = True
+    # Produit déjà à bord au départ (transit, RJ-03 / RP-02 / RP-03), en plus de `loads` chargé au dépôt.
+    on_board: list[CompartmentLoadD] = field(default_factory=list)
 
     def volumes_by_product(self) -> dict[str, float]:
         totals: dict[str, float] = {}
@@ -270,8 +278,14 @@ class PlanningProblem:
     trucks: list[TruckD]  # tous les camions connus ; filtrer avec `truck.affectable` (RM-04)
     drivers: list[DriverD]  # tous les chauffeurs connus ; filtrer avec la règle RM-03
     orders: list[OrderD]  # commandes `confirmed` à planifier
-    # Stock disponible par (depot_id, product_id). Clé absente = stock non renseigné (RM-08 avertissement).
+    # Stock DÉPLAÇABLE projeté disponible pour ce plan, par (depot_id, product_id) : déduction faite des
+    # chargements prévus et non réalisés des autres plans publiés (addendum V2, RS-07, RS-09, RM-08 V2).
+    # Clé absente = stock non renseigné (RM-08 avertissement).
     depot_stocks: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Produit déjà à bord en début de calcul, par camion (transit, RJ-03).
+    on_board: dict[str, list[CompartmentLoadD]] = field(default_factory=dict)
+    # Position connue d'un camion hors de son dépôt, (lat, lon) (RJ-03, RP-05).
+    truck_positions: dict[str, tuple[float, float]] = field(default_factory=dict)
     # Affectation du jour camion → chauffeur (F2.4) ; à défaut, `DriverD.default_truck_id`.
     driver_by_truck: dict[str, str] = field(default_factory=dict)
     params: Params = field(default_factory=Params)
