@@ -550,3 +550,10 @@ repère de navigation, rouge / orange réservés aux violations et alertes).
   paramètres (toutes les clés de `settings_store.DEFAULTS`, validation, récapitulatif avant enregistrement),
   journal d'audit (filtres table / ligne / acteur / période, diff avant → après).
 - **Écrans 2 à 9** : pages d'attente routées, dans leur dossier.
+- **Addendum V2 (lot V6)** : page **Stocks** (`/stocks` : trois stocks à un instant, projection RS-07,
+  inventaires, réceptions, mouvements et annulation, produit à bord et issue) ; **panne à quatre options** et
+  **remise en service** (Journal) ; **produit à bord** dans le Suivi ; **alertes** RS-02 / RS-03 / RS-12 (Journée,
+  cloche) ; **projections** d'une date future et **commandes à replanifier** (Journée). Types temporaires :
+  `src/lib/types/v2.ts` ; composants partagés : `src/components/stock/`, `src/lib/stock/` ; doublures :
+  `src/mocks/handlers/v2.ts` (rangées dans `undelivered` en mode `partial` jusqu'à l'intégration). Captures :
+  `pnpm exec playwright test --project=captures e2e/v6-captures.ts` → `docs/captures/v6-*.png`.
