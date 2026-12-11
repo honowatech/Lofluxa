@@ -5,11 +5,13 @@ mêmes portes qu'un utilisateur : **les écrans**, l'API et les fichiers d'impor
 sept critères d'acceptation** (spec §13) et la liste des **défauts d'intégration** trouvés par les scénarios
 de bout en bout.
 
-Tout ce qui suit a été exécuté tel quel le 21/11/2026 sur un poste de développement, après l'intégration
-des vagues 1 et 2 (back-end complet, événements, onze écrans) : PostgreSQL + PostGIS, Redis, API, worker
-Celery et interface en local, **sans OSRM** (distances à vol d'oiseau corrigées, plans marqués
-« approximatifs ») et **sans Docker**. Tous les chiffres ont été mesurés ce jour-là sur le code intégré.
-Ce qui n'a pas pu être vérifié est signalé comme tel.
+Tout ce qui suit a été **rejoué tel quel le 09/12/2026** sur le code de la reprise du 05/12 (intégration des
+branches du 28/11, correctifs L2 des tournées figées et du dimanche), dans un conteneur de développement
+cloud : **4 processeurs virtuels Intel Xeon à 2,10 GHz, 15 Go de mémoire**, PostgreSQL 16 + PostGIS, Redis,
+API, worker Celery (2 processus) et interface en local, **sans serveur de routage OSRM** (repli haversine :
+distances à vol d'oiseau × 1,3, plans marqués « approximatifs ») et **sans Docker**. Tous les chiffres ont été
+mesurés ce jour-là ; la première passe datait du 21/11/2026. Ce qui n'a pas pu être vérifié est signalé
+comme tel.
 
 ## Sommaire
 
@@ -33,7 +35,7 @@ Ce qui n'a pas pu être vérifié est signalé comme tel.
 | `scripts/demo/make_reference_day.py` | | Fabrique la journée A (heuristique du « dispatcher pressé ») |
 | `scripts/demo/load_demo.py` | | Charge un jeu **par l'API seule** ; options `--compute`, `--ab`, `--day` |
 | `scripts/demo/run_day.py` | | Déroule une journée par l'API ; options `--until publish`, `--shortage`, `--breakdown` |
-| Tests de bout en bout | `backend/tests/e2e/` | Journée complète, journée perturbée (pénurie, panne, arrêt sauté, second plan), preuve A/B, passage à l'échelle, critères d'acceptation, non-régression, défauts ouverts en `xfail` |
+| Tests de bout en bout | `backend/tests/e2e/` | Journée complète, journée perturbée (pénurie, panne, arrêt sauté, second calcul), plans du jour, preuve A/B, passage à l'échelle, critères d'acceptation, non-régression (`test_defauts_integration.py` accueille les défauts ouverts en `xfail` ; vide aujourd'hui) |
 | Captures du rapport A/B | `docs/demo/` | Contrôle visuel du PDF produit |
 | Captures des écrans | `frontend/docs/captures/` | Produites par les lots d'interface ; citées dans les pas-à-pas |
 
@@ -82,7 +84,10 @@ cd frontend && pnpm install && VITE_MOCKS=off pnpm dev
 ```
 
 `dev_setup.sh` installe PostgreSQL + PostGIS et Redis, crée les bases, applique les migrations et insère
-les paramètres, les trois produits et le compte administrateur. Le worker Celery exécute les calculs
+les paramètres, les trois produits et le compte administrateur. Constaté le 09/12/2026 : si le paquet PostGIS
+installé est plus récent que le serveur PostgreSQL du conteneur, le script s'arrête sur
+`could not load library … postgis-3.so: undefined symbol: heap_datum_check` ; mettre le serveur à jour
+(`apt-get install -y postgresql-16`, puis `service postgresql restart`) et relancer le script. Le worker Celery exécute les calculs
 (calcul, recalcul, rejeu). L'interface s'ouvre sur <http://localhost:5173> et parle à la vraie API
 (`VITE_MOCKS=off` : aucune donnée simulée). Contrôle de l'API :
 
@@ -169,16 +174,22 @@ uv run python ../scripts/demo/load_demo.py demo_douala
 → Import trucks.xlsx : 4 créé(s), 0 mis à jour, 0 inchangé(s), 2 avertissement(s)
 → Import drivers.xlsx : 5 créé(s), 0 mis à jour, 0 inchangé(s), 0 avertissement(s)
 → Import orders.xlsx : 20 créé(s), 0 mis à jour, 0 inchangé(s), 0 avertissement(s)
-→ Stocks dépôt du 12/01/2027 : 3 couple(s) (dépôt, produit) saisis
+→ Stocks dépôt du 12/01/2027 : 3 couple(s) (dépôt, produit) saisis, 0 déjà renseigné(s) laissé(s) tel(s) quel(s)
+→ Affectations du jour camion → chauffeur : 0 posée(s)
 → Commandes du jour : 20 confirmée(s) à l'instant (0 avertissement(s)) ; 20 au total {'confirmed': 20}
 ```
 
 - Chaque import passe par **prévisualiser** puis **appliquer**. Les 2 avertissements des camions annoncent
   la création automatique des transporteurs « OLA Flotte » et « Sotracam ».
 - Les référentiels sont importés par l'administrateur, les commandes par le dispatcher, les stocks saisis
-  par le compte Supply.
-- **Relancer la même commande** : tout est « inchangé », aucune commande n'est reconfirmée, aucun stock
-  n'est ressaisi (« sans écraser silencieusement », F1.6).
+  par le compte Supply. L'affectation du jour LT-401-AA → Roger Abega (`compute.json`) est déjà celle du
+  référentiel : rien à poser.
+- **Relancer la même commande** : toutes les lignes sont « inchangées » (commandes comprises, quel que soit
+  leur statut : le ré-import ne crée jamais de doublon, lot L3) et aucune commande n'est reconfirmée.
+  Les stocks dépôt déjà renseignés pour le jour sont **laissés tels quels** (« 0 couple(s) saisis,
+  3 déjà renseigné(s) ») ; un stock qui diffère du jeu, par exemple après une pénurie, est signalé :
+  « stock du jour différent du jeu, conservé : SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L) »
+  (défaut L15-21 corrigé le 11/12 ; avant, le chargeur remettait le stock du jeu sans le dire).
 
 **À l'écran** (compte `admin@honowa.tech`)
 
@@ -201,7 +212,7 @@ l'échelle sur un fond uni, avec la mention « Fond de carte non configuré — 
 uv run python ../scripts/demo/load_demo.py demo_douala --compute
 ```
 
-Après la progression du calcul (4 à 5 s) :
+Après la progression du calcul (4 s environ : tâche du worker 3,7 à 4,2 s, mesuré trois fois le 09/12) :
 
 ```
 plan … : 6 tournée(s), 4 camion(s), 105.9 km, 20 commande(s) servie(s), 0 non servie(s),
@@ -209,7 +220,8 @@ plan … : 6 tournée(s), 4 camion(s), 105.9 km, 20 commande(s) servie(s), 0 non
 ```
 
 Variante pénurie, sur une base vide : `uv run python ../scripts/demo/load_demo.py demo_shortage --compute`
-→ 18 commandes servies, **2 non servies** (`depot_stock`, gasoil), 0 violation bloquante.
+→ 5 tournées, 3 camions, 89,6 km, 18 commandes servies, **2 non servies** (`depot_stock`, gasoil),
+0 violation bloquante (rejoué le 09/12).
 
 **À l'écran** (compte `dispatcher@demo.tourneo.cm`, après `load_demo.py demo_douala` **sans** `--compute`)
 
@@ -217,8 +229,8 @@ Variante pénurie, sur une base vide : `uv run python ../scripts/demo/load_demo.
 |---|---|---|---|
 | 1 | **Commandes du jour** (`/commandes?day=2027-01-12`) ; pour importer soi-même : **Importer** `orders.xlsx`, puis cocher les lignes et **Confirmer** | 20 commandes « Confirmée », dont 2 « Urgente » (CMD004, CMD014) ; fenêtre 10:00–11:00 sur CMD012 | `l11-04-commandes.png`, `l11-06-commandes-confirmation-en-masse.png` |
 | 2 | **Disponibilité du jour**, onglets **Stocks dépôt**, **Camions**, **Chauffeurs** | Stocks 64 000 L / 9 000 L / 76 000 L saisis par « Supply Démo » ; « 4 / 4 affectables » ; « 5 / 5 affectables » | `l11-07-disponibilite-stocks.png`, `l11-09-disponibilite-camions.png`, `l11-10-disponibilite-chauffeurs.png` |
-| 3 | **Journée** : bouton **Calculer le plan** | Résumé « 20 commandes », « 4 / 4 », « 5 / 5 », « 3 / 3 renseignés » ; barre de progression ; puis « Plan calculé », durée 4 à 5 s, « Distances approchées » | `l11-01-journee-preparation.png`, `l11-02-journee-calcul-en-cours.png`, `l11-03-journee-plan-calcule.png` |
-| 4 | **Ouvrir le plan** (ou menu **Plan de tournées**) | « Version 1 · Brouillon », **6 tournées, 106 km, 20 / 20 commandes servies**, remplissage moyen 80 %, « Aucune violation », six tracés colorés sur la carte | `l12-01-plan-vue-ensemble.png` |
+| 3 | **Journée** : bouton **Calculer le plan** | Résumé « 20 commandes », « 4 / 4 », « 5 / 5 », « 3 / 3 renseignés » ; barre de progression ; puis « Plan calculé », durée 4 s environ, « Distances approchées » | `l11-01-journee-preparation.png`, `l11-02-journee-calcul-en-cours.png`, `l11-03-journee-plan-calcule.png` |
+| 4 | **Ouvrir le plan** (ou menu **Plan de tournées**) | « Plan du jour — version 1 » et « Brouillon » (libellé du serveur, `display_label`), **6 tournées, 106 km, 20 / 20 commandes servies**, remplissage moyen 80 %, « Aucune violation », six tracés colorés sur la carte | `l12-01-plan-vue-ensemble.png` |
 
 Vérifié à la souris avec Playwright sur une journée neuve : **Calculer le plan** lance bien le calcul par
 le worker et le plan apparaît « Brouillon … 6 tournées … 20 / 20 … 106 km … Aucune — publiable ».
@@ -242,7 +254,7 @@ uv run python ../scripts/demo/run_day.py demo_douala --until publish --pdf-dir /
 
 Le premier essai (DLA12, station réservée aux petits camions, vers un camion moyen) est refusé par RM-09 :
 c'est le recontrôle immédiat de F5.2. La correction manuelle coûte ici 9,3 km (115,2 km contre 105,9 km).
-L'arrêt déplacé et les kilomètres peuvent différer d'une machine à l'autre.
+Sortie identique le 09/12/2026. L'arrêt déplacé et les kilomètres peuvent différer d'une machine à l'autre.
 
 **À l'écran** (compte dispatcher, écran **Plan de tournées**)
 
@@ -271,7 +283,7 @@ uv run python ../scripts/demo/run_day.py demo_douala --shortage --breakdown --pd
 ```
 
 Sans option, la journée se déroule sans incident (six tournées, dernier arrêt sauté, second calcul).
-Avec les deux options, mesuré le 21/11/2026 :
+Avec les deux options, rejoué le 09/12/2026 (à la suite de J3) :
 
 ```
 → Pénurie déclarée par Supply : Stock de GASOIL au dépôt SCDP-DLA : 64 000 L → 38 000 L (déjà chargé 0 L,
@@ -289,11 +301,15 @@ Avec les deux options, mesuré le 21/11/2026 :
 → Panne du camion LT-403-AC (tournée 3) à 09:30 : 1 arrêt(s) non livré(s) transféré(s) sur le camion CE-404-AD
   (tournée 7, chauffeur Serge Owona), à recharger au dépôt ; 1 arrêt(s) déjà réalisé(s) conservé(s) sur la
   tournée d'origine. Version 3 publiée.
+→ Tournée 4 (LT-401-AA) chargée à 27 °C : 21 000 L observés, 20 748 L à 15 °C (écart -1.20 %)
 → Tournée 7 (CE-404-AD) chargée à 27 °C : 4 000 L observés, 3 942 L à 15 °C (écart -1.44 %)
+→ Tournée 5 (LT-402-AB) chargée à 27 °C : 21 000 L observés, 20 741 L à 15 °C (écart -1.23 %)
+→ Tournée 6 (LT-401-AA) chargée à 27 °C : 6 000 L observés, 5 914 L à 15 °C (écart -1.44 %)
    arrêt DLA08 sauté (station fermée à l'arrivée) : commandes à replanifier
 → Second calcul du jour : 1 commande(s) à replanifier
-   tournée 1 — LT-402-AB (Alain Nkoulou), départ 08:15, 18.7 km : DLA08
-→ Tournée 1 (LT-402-AB) chargée à 27 °C : 6 000 L observés, 5 914 L à 15 °C (écart -1.44 %)
+   0 tournée(s), 0.0 km, 1 non servie(s), 1 violation(s) bloquante(s), 0 avertissement(s)
+   non servie : DLA08 SUPER (no_truck) — Capacité de la flotte épuisée : aucun camion compatible n'a de
+   chargement, de place ou de temps de service restant pour cette commande.
 
 Tableau de bord du 2027-01-12 (plan publié version 3) :
   tournées : {"planned": 0, "at_depot": 0, "loaded": 0, "in_progress": 0, "completed": 7}
@@ -301,27 +317,43 @@ Tableau de bord du 2027-01-12 (plan publié version 3) :
   volumes : 84 000 L livrés sur 90 000 L planifiés
   retards : 7 tournée(s), au plus 25 min
   alertes : 2 (dont 0 bloquante(s))
-  journal : {"Panne de camion": 1, "Livraison enregistrée": 12, "Chargement enregistré": 8,
-             "Publication du plan": 4, "Modification du plan": 7, "Produit indisponible au dépôt": 1,
+  journal : {"Panne de camion": 1, "Livraison enregistrée": 11, "Chargement enregistré": 7,
+             "Publication du plan": 3, "Modification du plan": 7, "Produit indisponible au dépôt": 1,
              "Recalcul du plan": 1}
-  commandes : {'delivered': 18, 'postponed': 2}
+  commandes : {'delivered': 17, 'confirmed': 1, 'postponed': 2}
 ```
 
-Ce que cela montre :
+(Les lignes « tournée n terminée » sont omises.) Ce que cela montre :
 
 - **Pénurie (F6.3)** : Supply ramène le stock de gasoil 5 000 L sous ce que le plan prévoit ; la tournée
   qui part la dernière avec du gasoil est signalée, avec ses options. Le dispatcher **reporte** ses deux
   commandes de gasoil (`postponed`) : nouvelle version publiée d'office, alerte résolue. Les commandes
-  reportées restent listées dans les non servies du plan.
+  reportées restent listées dans les non servies du plan. « Réduire » fonctionne aussi jusqu'à la
+  livraison depuis la correction du défaut D8 (§5.2) ; le script garde « reporter ».
 - **Chargement (F7, RM-12, RM-13)** : conversion à 15 °C ; à 36 °C le super dépasse la tolérance de 2 %
   (avertissement sur la tournée, la fiche et le tableau de bord).
 - **Panne (F6.1, RM-19)** : le camion tombe en panne après son premier arrêt. L'assistant dit quels camions
   peuvent le remplacer et pourquoi les autres ne le peuvent pas (RM-09 gabarit, RM-14 chargements du jour).
   Seul l'arrêt en attente est transféré ; l'arrêt livré reste sur la tournée d'origine avec son chargement
   réel ; la tournée de remplacement est **rechargée au dépôt** puis livrée.
-- **Arrêt sauté** : ses commandes reviennent à `confirmed`, un **second calcul du jour** les reprend dans un
-  second plan publié (lignée distincte), dans la limite du stock restant.
-- **Fin de journée** : 18 commandes livrées, 2 reportées, aucune oubliée.
+- **Arrêt sauté, second calcul** : la commande de l'arrêt sauté (CMD014, DLA08, 6 000 L de super,
+  **urgente**) revient à `confirmed`. Le second calcul du jour tient compte des tournées du plan publié
+  (RM-02, RM-11, RM-14, lot L5) : les trois camions valides ont déjà fait leurs **deux chargements du jour**
+  et le quatrième est en panne. Le second plan (« Plan n° 2 du jour — version 1 ») n'a **aucune tournée** :
+  la commande y est listée **non servie** (`no_truck`, F4.4) et, parce qu'elle est urgente, une violation
+  bloquante **RM-15** (« Commande urgente non servie… La servir ou la reporter explicitement avant de
+  publier ») empêche de le publier. Il reste en brouillon et la commande reste `confirmed`. C'est la valeur
+  appliquée tant que le responsable du projet n'a pas tranché (`docs/PLAN.md` §8, « Décisions attendues ») ;
+  l'autre voie serait de relever le nombre de chargements par jour du dépôt de démonstration, ce qui n'est
+  pas fait.
+- **Fin de journée** : 17 commandes livrées, 2 reportées, 1 confirmée non servie (signalée sur la Journée :
+  « 1 commande urgente en attente »), aucune oubliée. Le dispatcher peut la reporter explicitement depuis
+  **Commandes du jour** ; le script ne le fait pas.
+- **Tableau de bord (L7)** : il agrège tous les plans **publiés** du jour (`plans[]`) ; ici un seul,
+  le plan n° 1 en version 3 (`plans_total` = 1). Le second plan, brouillon sans version publiée, n'y figure
+  pas, ni dans `pending_drafts` ; l'arrêt sauté compte en « volume sauté » (6 000 L), non repris.
+
+Référence de ce déroulé, avec toutes ses vérifications : `backend/tests/e2e/test_journee_perturbee.py`.
 
 **À l'écran**
 
@@ -332,12 +364,13 @@ Ce que cela montre :
 | 3 | Fleet, **Suivi des livraisons** : pour chaque arrêt, heure d'arrivée et volumes livrés, **Enregistrer la livraison** ; pour un arrêt non livré, **Arrêt sauté…** et son motif | « 1 / 2 arrêts », volumes livrés ; l'arrêt sauté avec son motif | `l13-04-suivi-saisie-livraison.png`, `l13-05-suivi-arret-saute.png` |
 | 4 | **Clôturer la tournée** (heure de retour, kilomètres réels) | « Terminée », retard affiché | `l13-06-suivi-cloture.png`, `l13-07-suivi-tournee-terminee.png` |
 | 5 | Dispatcher, **Journal des événements** : **Assistant de réaffectation**, choisir la tournée en panne, le camion de remplacement proposé, valider | Camions éligibles et motif (`RM-xx`) des autres ; résultat : arrêts transférés, « Version n publiée » | `l13-09-journal-assistant-tournee-rm19.png`, `l13-10-journal-assistant-remplacant.png`, `l13-12-journal-reaffectation-resultat.png` |
-| 6 | Administrateur, **Journal des événements** : **Déclarer une pénurie** (dépôt, produit, nouveau stock) — voir écart E1 | Tournées impactées et options | `l13-11-journal-penurie-tournees-impactees.png` |
+| 6 | Supply, **Journal des événements** : **Déclarer une pénurie** (dépôt, produit, nouveau stock) | Tournées impactées et options | `l13-11-journal-penurie-tournees-impactees.png` |
 | 7 | Dispatcher, **Journal** : **Traiter la pénurie** sur la ligne de l'alerte, choisir **Reporter** | « Pénurie traitée », alerte résolue | `l13-13-journal-penurie-traitee.png` |
-| 8 | Tous, **Journal des événements** | Après la journée scriptée : « 34 événements », filtres Panne de camion 1, Pénurie produit 1, Publication 4, Chargement 8, Livraison 12 | `l13-08-journal-evenements.png` |
-| 9 | Direction, **Comparaison A / B**, onglet **Suivi de la journée B** | « Plan publié · version 3 », « Tournées terminées 7 sur 7 », « Arrêts livrés 10 sur 11 · 1 arrêt sauté », « 84 000 L sur 90 000 L », « Alertes actives 2 » | — |
-| 10 | Direction, **Journée** | « Alertes du jour » : RM-13 de la tournée 2 et la panne du camion LT-403-AC | `03-coquille-alertes.png` |
-| 11 | Administrateur, **Administration**, onglet **Journal d'audit** | Chaque écriture sur les plans, tournées, chargements, stocks, avec son auteur | `16-administration-audit-diff.png` |
+| 8 | Tous, **Journal des événements** | Après la journée scriptée : « 31 événements », filtres Panne de camion 1, Pénurie produit 1, Modification du plan 7, Publication 3, Recalcul 1, Chargement 7, Livraison 11. Un événement saisi un autre jour que le jour J porte sa date (écart E5) | `l13-08-journal-evenements.png` |
+| 9 | Direction, **Comparaison A / B**, onglet **Suivi de la journée B** | Les chiffres du tableau de bord ci-dessus (plan n° 1, version 3 ; 7 tournées terminées sur 7 ; 10 arrêts livrés sur 11, 1 sauté ; 84 000 L sur 90 000 L ; 2 alertes) — onglet non rouvert le 09/12, chiffres relevés par l'API (`GET /dashboard`) | — |
+| 10 | Direction, **Journée** | « 20 commandes » : Confirmée 1, Livrée 17, Reportée 2 et « 1 commande urgente en attente » ; camions « 3 / 4 affectables, 1 bloqué (RM-04) » ; « Alertes du jour » : RM-13 de la tournée 2 et la panne du camion LT-403-AC | `03-coquille-alertes.png` |
+| 11 | Dispatcher, **Plan de tournées**, sélecteur « Plan et version affichés » | Par défaut « Plan n° 1 du jour — version 3 · Publié, en vigueur » ; en dessous les versions 2 et 1 « Archivé » et « Plan n° 2 du jour — version 1 · Brouillon » : le second calcul, sans tournée, avec la commande non servie et la violation RM-15 | — |
+| 12 | Administrateur, **Administration**, onglet **Journal d'audit** | Chaque écriture sur les plans, tournées, chargements, stocks, avec son auteur | `16-administration-audit-diff.png` |
 
 Les mêmes scénarios, avec toutes leurs vérifications :
 
@@ -366,19 +399,46 @@ Comparaison A / B (journée manuelle fabriquée → rejeu du moteur)
   verdict : Objectif atteint : le plan B parcourt 15,8 % de kilomètres en moins que le plan A (seuil : 10,0 %).
 ```
 
-Lancé **après une panne déclarée le même jour**, le rejeu n'a plus que 3 camions (le camion en panne est
-indisponible pour la journée) : même kilométrage, même verdict, « B : 3 camion(s) ».
+**Faire J5 sur un jour sans incident** : sur une base vide, avant J4, ou sur un autre jour
+(`--day 2027-01-19` par exemple). Le rejeu utilise les ressources et les stocks **du jour** au moment où il
+est lancé. Rejoué le 11/12 à la suite de J4, sur le même jour :
+
+```
+→ Stocks dépôt du 12/01/2027 : 0 couple(s) (dépôt, produit) saisis, 3 déjà renseigné(s) laissé(s) tel(s) quel(s)
+   stock du jour différent du jeu, conservé : SCDP-DLA GASOIL : 38 000 L conservés (jeu : 64 000 L)
+…
+  A (manuel)  : 125.7 km, 4 camion(s), 7 tournée(s), 20/20 commande(s), 1 violation(s) bloquante(s)
+  B (calculé) : 95.3 km, 3 camion(s), 5 tournée(s), 19/20 commande(s), 0 violation(s) bloquante(s)
+  gain kilométrique : 30.4 km (24.2 %) pour un seuil de 10 %
+  verdict : Objectif atteint : le plan B parcourt 24,2 % de kilomètres en moins que le plan A (seuil : 10,0 %).
+```
+
+Avec le stock de la pénurie (38 000 L de gasoil), le plan A porte une violation RM-08 (43 000 L planifiés)
+et le rejeu laisse DLA10 non servie (`depot_stock`). Sans le camion en panne (LT-403-AC), le rejeu n'a
+que 3 camions ; l'API et le PDF portent la réserve du lot L7 (`equal_resources` faux, « Comparaison à
+ressources inégales : le plan B a été calculé sans des ressources utilisées par le plan A (camion
+LT-403-AC). Le verdict est à lire avec cette réserve. »), que **l'écran Comparaison n'affiche pas**
+(écart E8, §6). Enfin le verdict reste « Objectif atteint » alors que le critère « au moins autant de
+commandes servies » n'est pas respecté (`orders_served_ok` faux) : le verdict ne porte que sur le gain
+kilométrique, les trois critères sont détaillés à côté (question L15-25). Ce n'est pas la preuve A/B
+qu'on veut montrer. Avant le correctif de L15-21, le chargeur remettait en silence le stock du jeu, et le
+même enchaînement donnait 105,9 km, 20 / 20 et le seul avertissement « ressources inégales ».
+
+- Les commandes du jour ne sont plus réimportées par `--ab` seul, et ne seraient de toute façon pas
+  dupliquées (ré-import sans doublon, L3) ; la journée de référence a ses propres commandes, qui n'entrent
+  ni dans le résumé de la Journée (« 20 commandes ») ni dans le calcul du jour.
 
 **À l'écran**
 
 | Étape | Compte, geste | Ce qu'on doit voir | Capture |
 |---|---|---|---|
-| 1 | Dispatcher, **Comparaison A / B** : **Importer une journée de référence**, choisir `data/fixtures/demo_douala/import/reference_day.xlsx` | Plan « Journée de référence · v1 — Journée A — plan manuel fabriqué (démonstration) » | — |
+| 1 | Dispatcher, **Comparaison A / B** : **Importer une journée de référence**, choisir `data/fixtures/demo_douala/import/reference_day.xlsx` | Plan « Journée de référence · v1 · Brouillon — Journée A — plan manuel fabriqué (démonstration) » dans les listes A et B | — |
 | 2 | **Rejouer avec le moteur** | « Rejeu terminé : comparaison ouverte sur la journée A et son rejeu. » | — |
 | 3 | Direction (ou dispatcher), **Comparaison A / B** | Verdict **« OBJECTIF ATTEINT −15,8 % »**, barres « A 126 km / B 106 km », « Objectif : 113 km au plus », les trois critères cochés, tableau d'indicateurs, deux cartes côte à côte | `l14-01-verdict-favorable.png`, `l14-02-page-entiere.png` |
 | 4 | **Exporter le PDF** | Rapport de 6 pages : synthèse et verdict, cartes, annexes par tournée | captures ci-dessous |
 
-Le rapport PDF a été contrôlé visuellement sur le code intégré ; captures régénérées :
+Le rapport PDF a été contrôlé visuellement (captures du 21/11, comparées le 09/12 au PDF produit par
+`test_preuve_ab.py` : mêmes six pages, mêmes chiffres, non régénérées) :
 
 - synthèse : [`demo/comparaison_AB_demo_douala-1.png`](demo/comparaison_AB_demo_douala-1.png)
 - cartes : [`demo/comparaison_AB_demo_douala-2.png`](demo/comparaison_AB_demo_douala-2.png)
@@ -386,7 +446,8 @@ Le rapport PDF a été contrôlé visuellement sur le code intégré ; captures 
 
 ![Synthèse du rapport A/B](demo/comparaison_AB_demo_douala-1.png)
 
-Mesuré le 21/11/2026 (`tests/e2e/test_preuve_ab.py`, base vide, sans OSRM) :
+Mesuré le 09/12/2026 (`tests/e2e/test_preuve_ab.py`, base vide, sans OSRM, trois passages identiques
+hormis le temps de calcul) :
 
 | Indicateur | A — manuel fabriqué | B — rejeu du moteur | Écart |
 |---|---|---|---|
@@ -399,7 +460,7 @@ Mesuré le 21/11/2026 (`tests/e2e/test_preuve_ab.py`, base vide, sans OSRM) :
 | Durée totale de service | 12 h 43 | 10 h 39 | −2 h 04 |
 | Taux de remplissage moyen | 74,5 % | 80,2 % | +5,7 points |
 | Violations bloquantes | 0 | 0 | 0 |
-| Temps de préparation | 2 h 00 (déclaré) | 4 s (calcul : 4,1 s) | |
+| Temps de préparation | 2 h 00 (déclaré) | 4 s (moteur : 3,6 à 3,8 s ; 4,1 s le 21/11) | |
 
 **Ce résultat prouve la chaîne, pas le gain chez OLA** : la journée A est fabriquée par une heuristique
 naïve ; le gain réel se mesurera sur la journée fournie par OLA (question Q6).
@@ -416,47 +477,53 @@ ou, avec les temps détaillés :
 uv run pytest tests/e2e/test_echelle.py -m slow -s
 ```
 
-Temps mesurés le 21/11/2026 (import par les fichiers puis calcul par le service réel, sans OSRM) :
+Temps mesurés le 09/12/2026 (import par les fichiers puis calcul par le service réel, sans OSRM ; machine
+décrite en tête du document). Trois passages de `test_echelle.py` : détail du premier, plage des trois ;
+dernière colonne : mesure du 21/11 pour comparaison.
 
-| Étape | Temps |
-|---|---|
-| Import `depots.xlsx` (2 dépôts) | 0,05 s |
-| Import `stations.xlsx` (70 stations, 158 cuves) | 0,12 s |
-| Import `trucks.xlsx` (25 camions, 123 compartiments) | 0,11 s |
-| Import `drivers.xlsx` (28 chauffeurs) | 0,20 s |
-| Import `orders.xlsx` (120 commandes) | 0,13 s |
-| Confirmation en masse des 120 commandes | 0,68 s |
-| **Chargement complet** (connexions, comptes, imports, stocks, confirmation) | **2,41 s** |
-| Construction du problème (lecture de la base) | 0,04 s |
-| Matrice de distances (repli haversine) | 0,20 s |
-| Calcul des tournées (moteur OR-Tools, limite 30 s) | 17,28 s |
-| Enregistrement du plan | 0,17 s |
-| **Calcul complet** (`run_compute`) | **17,68 s** (seuil : 60 s) |
-| Lecture du plan complet (`GET /plans/{id}`) | 0,25 s |
+| Étape | 09/12/2026 | 21/11/2026 |
+|---|---|---|
+| Import `depots.xlsx` (2 dépôts) | 0,04 s | 0,05 s |
+| Import `stations.xlsx` (70 stations, 158 cuves) | 0,09 s | 0,12 s |
+| Import `trucks.xlsx` (25 camions, 123 compartiments) | 0,07 s | 0,11 s |
+| Import `drivers.xlsx` (28 chauffeurs) | 0,04 s | 0,20 s |
+| Import `orders.xlsx` (120 commandes) | 0,19 s | 0,13 s |
+| Confirmation en masse des 120 commandes | 0,85 s | 0,68 s |
+| **Chargement complet** (connexions, comptes, imports, stocks, confirmation) | **2,04 s** (2,04 à 2,17 s) | 2,41 s |
+| Construction du problème (lecture de la base) | 0,03 s | 0,04 s |
+| Matrice de distances (repli haversine) | 0,14 s (0,14 à 0,15 s) | 0,20 s |
+| Calcul des tournées (moteur OR-Tools, limite 30 s) | 17,03 s (17,03 à 17,25 s) | 17,28 s |
+| Enregistrement du plan | 0,11 s | 0,17 s |
+| **Calcul complet** (`run_compute`) | **17,32 s** (17,32 à 17,55 s ; seuil : 60 s) | 17,68 s |
+| Lecture du plan complet (`GET /plans/{id}`) | 0,05 s | 0,25 s |
 
-Résultat : 32 tournées, 24 camions sur 25, 4 092,8 km, **120 commandes servies sur 120, 0 violation
-bloquante, 0 avertissement**, les deux dépôts utilisés. Chaque import comprend prévisualisation et
-application. Les kilomètres diffèrent de la mesure précédente (3 753,8 km) parce que le jeu a changé :
-70 stations aux identifiants distincts, plusieurs villes renommées.
+Par l'API réelle et le worker Celery, sur une base vide (`load_demo.py demo_scale --compute`) : tâche de
+calcul **17,7 s**, script complet (connexions, comptes, imports, stocks, confirmation, calcul) 21,7 s.
+
+Résultat, identique dans les quatre passages : 32 tournées, 24 camions sur 25, 4 092,8 km, **120 commandes
+servies sur 120, 0 violation bloquante, 0 avertissement**, les deux dépôts utilisés. Chaque import comprend
+prévisualisation et application.
 
 À l'écran, le plan de `demo_scale` se lit comme les captures `l12-14-plan-30-tournees-carte.png` et
-`l12-15-plan-30-tournees-tableau.png` (non rejoué à l'écran ici).
+`l12-15-plan-30-tournees-tableau.png` (régénérées le 09/12 sur la vraie API ; plan de `demo_scale` non
+rouvert à l'écran ici).
 
 ---
 
 ## 4. Critères d'acceptation (spec §13)
 
 Tests : `backend/tests/e2e/test_acceptance.py` (un test par critère vérifiable automatiquement).
-Suite complète du back-end le 21/11/2026 (`uv run pytest`, tests lents compris) : 773 tests, 771 réussis,
-1 ignoré, 1 `xfail` documenté (le défaut D8 ci-dessous) ; `uv run ruff check .` sans remarque.
+Suite complète du back-end le 11/12/2026 (`uv run pytest`, tests lents compris) : **826 réussis, 1 ignoré**,
+aucun `xfail` (le défaut D8 est corrigé), en 6 min 04 s ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
+1 `xfail`.)
 
 | # | Critère | Vérifié ici | Reste à vérifier ailleurs | Preuve |
 |---|---|---|---|---|
 | 1 | Rejeu de la journée A sans violation bloquante, au moins autant de commandes servies | Oui, **sur la journée fabriquée** : 0 violation bloquante, 20 / 20 comme le manuel | Chez OLA : sur la journée A réelle | `test_critere_1_…`, `tests/e2e/test_preuve_ab.py` |
 | 2 | Kilométrage calculé inférieur d'au moins `ab_success_threshold_pct` (10 %) | Oui, **sur la journée fabriquée** : 105,9 km contre 125,7 km, gain 15,8 % ; le verdict suit le paramètre | Chez OLA : sur la journée A réelle, avec OSRM | `test_critere_2_…` |
-| 3 | Calcul < 60 s sur `demo_scale` et sur les données réelles | Oui sur `demo_scale` par l'API : 17,7 s tout compris, sans OSRM | Avec Docker : temps de la matrice OSRM (cache froid) ; chez OLA : données réelles | `test_critere_3_…` (`-m slow`), `tests/e2e/test_echelle.py` |
+| 3 | Calcul < 60 s sur `demo_scale` et sur les données réelles | Oui sur `demo_scale` (09/12) : 17,3 à 17,6 s pour tout le calcul (`run_compute`), dont 17,0 à 17,3 s de moteur et 0,15 s de matrice ; 17,7 s par l'API et le worker ; sans OSRM | Avec Docker : temps de la matrice OSRM (cache froid) ; chez OLA : données réelles | `test_critere_3_…` (`-m slow`), `tests/e2e/test_echelle.py` |
 | 4 | Un dispatcher formé une heure réalise seul import, calcul, déplacement d'un arrêt, publication, panne | La séquence des cinq gestes s'enchaîne de bout en bout avec le seul compte dispatcher (par l'API) ; calcul et publication vérifiés à la souris ; écrans ouverts sur les données du jeu | Chez OLA : l'heure de formation et l'autonomie réelle d'un dispatcher | `test_critere_4_…`, §3 et §6 |
-| 5 | RM-01 à RM-20 ont un test automatisé qui passe ; couverture de `planning` ≥ 80 % | Oui : **20 règles sur 20** ont un test `test_RM_xx…` (RM-19 depuis le lot L10) ; couverture de `app/planning` : **93 %** (3 551 instructions, `uv run pytest --cov=app/planning`) | — | `test_critere_5_…` |
+| 5 | RM-01 à RM-20 ont un test automatisé qui passe ; couverture de `planning` ≥ 80 % | Oui : **20 règles sur 20** ont un test `test_RM_xx…` (RM-19 depuis le lot L10) ; couverture de `app/planning` : **93 %** (3 551 instructions, `uv run pytest --cov=app/planning` ; mesure du 21/11, non refaite le 09/12) | — | `test_critere_5_…` |
 | 6 | Redémarrage sans perte (`docker compose down && up`), sauvegarde restaurable en moins de 30 min | Non (pas de démon Docker). Scripts de sauvegarde et de restauration exécutés hors Docker : [`EXPLOITATION.md`](EXPLOITATION.md) §12 | Sur une machine avec Docker : redémarrage, restauration chronométrée sur un VPS vierge ([`EXPLOITATION.md`](EXPLOITATION.md) §9 et §12) | — |
 | 7 | Aucun fichier Excel lu ailleurs que dans `imports/` | Oui : `backend/app` (contrôle du lot L3) et `scripts/` (les scripts de démonstration écrivent des classeurs, ne lisent que du JSON) | — | `test_critere_7_…` |
 
@@ -464,33 +531,16 @@ Suite complète du back-end le 21/11/2026 (`uv run pytest`, tests lents compris)
 
 ## 5. Défauts d'intégration
 
-### 5.1 Défaut ouvert
+### 5.1 Défauts ouverts
 
-Figé par un test `xfail(strict=True)` de `backend/tests/e2e/test_defauts_integration.py` : le test décrit le
-comportement attendu, échoue aujourd'hui, et signalera la correction.
+Aucun défaut d'intégration ouvert au 09/12/2026. `backend/tests/e2e/test_defauts_integration.py` reste en place
+pour accueillir, en `xfail(strict=True)`, le prochain défaut trouvé : le test décrit le comportement attendu,
+échoue tant que le défaut est là, et signale sa correction. Les défauts de l'interface et des scripts trouvés
+en rejouant la démonstration sont en §6 et dans [`questions/l15-demo.md`](questions/l15-demo.md).
 
-#### D8 — La livraison d'une commande planifiée en partie est refusée (L4 × L5 × L6)
+### 5.2 Défauts corrigés
 
-- **Où** : `app/loading/service.py::record_delivery` → `app/orders/service.py::mark_delivered` ;
-  table `ALLOWED_TRANSITIONS` du même fichier.
-- **Entrée** : plan publié de `demo_douala` ; Supply déclare une pénurie de gasoil (38 000 L pour 43 000 L
-  planifiés) ; le dispatcher la traite par **« réduire »** (`POST /events/{id}/resolve`, action `reduce`) :
-  version 2 publiée, les deux commandes de gasoil de la tournée impactée sont planifiées en partie
-  (2 000 L sur 4 000 L, 3 000 L sur 6 000 L). Conformément à RM-16 (question L5-6), elles restent
-  `confirmed`. Fleet charge la tournée, part, puis saisit la livraison aux volumes planifiés.
-- **Attendu** : la livraison partielle est enregistrée ; le reliquat reste à replanifier.
-- **Constaté** : `PUT /stops/{id}/delivery` → 409 `invalid_order_transition`, « une commande « confirmée »
-  ne peut pas passer à « livrée » ». L'arrêt ne peut être ni livré ni, donc, la tournée clôturée autrement
-  qu'en sautant l'arrêt. Toute livraison partielle (RM-16) est concernée, pas seulement la pénurie.
-- **Piste** : dans `record_delivery`, ne faire passer à `delivered` que les commandes entièrement livrées
-  (une commande `confirmed` planifiée en partie garde son statut, son volume livré est porté par
-  `stop_deliveries.actual_l`) ; ou autoriser `confirmed → delivered` quand le reliquat est nul.
-- **Contournement pour la démo** : traiter la pénurie par **« reporter »** (c'est ce que fait `run_day.py`).
-- **Test** : `test_defaut_livraison_d_une_commande_planifiee_en_partie`.
-
-### 5.2 Défauts trouvés à la première passe, corrigés depuis
-
-Les sept défauts trouvés le 21/11/2026 ont été corrigés par leurs lots ; leurs tests, d'abord en `xfail`,
+Les huit défauts trouvés par les scénarios ont été corrigés par leurs lots ; leurs tests, d'abord en `xfail`,
 passent et restent comme tests de non-régression (`backend/tests/e2e/test_non_regression.py`). Les scénarios
 `test_journee_perturbee.py` repassent en outre par D2, D4 et D6 dans une même journée.
 
@@ -499,53 +549,64 @@ passent et restent comme tests de non-régression (`backend/tests/e2e/test_non_r
 | D1 | `demo_scale` avait deux stations d'identifiant `MBA01` : 69 stations au lieu de 70 (L2) | 70 stations aux identifiants distincts ; l'export n'écarte plus rien | `test_demo_scale_a_70_stations_aux_identifiants_distincts` |
 | D2 | Une nouvelle version d'un plan publié perdait les chargements enregistrés (L5 × L6) | Le chargement suit la tournée dans la version en vigueur (fiche PDF comprise) | `test_nouvelle_version_d_un_plan_publie_conserve_le_chargement_enregistre` |
 | D3 | La publication d'une version écrasait l'avancement saisi entre-temps par Fleet (L5 × L6) | L'état d'exécution est repris de la version précédente à la publication | `test_publication_d_une_version_conserve_l_avancement_saisi_entre_temps` |
-| D4 | Les commandes d'un arrêt sauté n'étaient pas replanifiables (L5 × L6) | Un arrêt `skipped` ne compte plus dans le reliquat : le second calcul les reprend | `test_second_calcul_du_jour_reprend_les_commandes_d_un_arret_saute` |
+| D4 | Les commandes d'un arrêt sauté n'étaient pas replanifiables (L5 × L6) | Un arrêt `skipped` ne compte plus dans le reliquat : le second calcul les reprend (dans la limite des camions encore disponibles, voir J4) | `test_second_calcul_du_jour_reprend_les_commandes_d_un_arret_saute` |
 | D5 | « Recalculer en conservant » faisait disparaître ces commandes (L5 × L6) | Elles sont replanifiées ou listées non servies | `test_recalcul_du_plan_publie_reprend_les_commandes_d_un_arret_saute` |
 | D6 | RM-08 n'était pas cumulée entre les plans publiés du jour (L5 × L1) | Le stock transmis est le stock saisi moins les volumes des autres plans publiés | `test_RM_08_second_plan_publie_du_jour_respecte_le_stock_restant` |
 | D7 | Motif d'indisponibilité d'un chauffeur en anglais (« statut : leave ») (socle) | Libellé français | `test_motif_d_indisponibilite_du_chauffeur_en_francais` |
+| D8 | La livraison d'une commande planifiée en partie était refusée (409 `invalid_order_transition`), par exemple après une pénurie traitée par « réduire » (L4 × L5 × L6) | Corrigé par L6 (28/11, fusionné le 05/12) : la livraison partielle est enregistrée, le reliquat sur le volume réellement livré est repris par le calcul suivant (L5) | `test_livraison_d_une_commande_planifiee_en_partie_puis_reprise_du_reliquat` |
 
-### 5.3 Constats sans test (questions déjà ouvertes par d'autres lots)
+Défaut du moteur « un dimanche » (L2, question A6 de L12, corrigé le 05/12) : un dépôt fermé le jour J ajoutait
+une livraison fantôme de la dernière commande candidate (36 000 L de gasoil planifiés pour 30 000 L en stock,
+RM-08 bloquante dès le calcul). Il ne touchait la démonstration que sur une base partagée avec un dépôt fermé
+ce jour-là ; test `test_depot_ferme_ce_jour_sans_livraison_fantome` (voir `docs/PLAN.md` §9).
 
-- **Deux plans publiés le même jour partagent camions et chauffeurs sans contrôle croisé** (question L5-8).
-  Constaté sur la journée perturbée : le second plan (commandes de l'arrêt sauté) confie une tournée au
-  camion LT-402-AB, départ prévu 08:15, alors que ce camion a déjà fait ses deux chargements du jour dans le
-  premier plan (RM-14) et qu'il y roulait à cette heure-là (RM-02). Le second calcul ne connaît ni l'heure
-  qu'il est, ni les tournées déjà publiées.
-- **Le tableau de bord ne suit qu'un plan publié par jour** (question L7-17) : le second plan n'y figure
-  pas. Sur la journée perturbée il affiche « 84 000 L livrés sur 90 000 L », alors que les 6 000 L de
-  l'arrêt sauté ont été livrés par le second plan.
-- **Réimporter `orders.xlsx` après un report recrée les commandes reportées** : l'import ignore les
-  commandes `postponed` quand il cherche une commande existante (question L3-15). Rejouer
-  `load_demo.py demo_douala` après une pénurie traitée par report crée deux nouvelles commandes confirmées.
-  `--ab` seul n'importe donc plus les commandes du jour.
-- `scripts/dev_setup.sh` démarre `redis-server --daemonize yes` depuis la racine du dépôt : Redis y écrit
-  `dump.rdb`, qui n'est pas ignoré par git.
+### 5.3 Constats sans test
+
+- **Plusieurs plans publiés le même jour** (questions L5-8, L5-34, L7-17, L12-18) : corrigé côté back-end.
+  Le moteur et les règles tiennent compte des tournées des autres plans publiés du jour (RM-02, RM-11,
+  RM-14, RM-08) ; le tableau de bord les agrège (`plans[]`, `plans_total`) ; l'écran Plan les distingue dans
+  son sélecteur. C'est ce qui fait que, dans J4, le second calcul ne trouve plus de camion. Vérifié le 09/12
+  sur un autre jour (`--day 2027-01-13`) : une commande ajoutée après la publication du premier plan part
+  sur LT-403-AC (un des deux camions à qui il restait un chargement), départ 12:05 ; les deux plans sont publiés et
+  listés « Plan n° 1 du jour » et « Plan n° 2 du jour » (reste l'écart E3 des écrans Chargement et Suivi).
+- **Le second plan resté brouillon n'est pas signalé comme tel** : sans version publiée, il n'entre ni dans
+  `plans[]` ni dans `pending_drafts` du tableau de bord ; seule la Journée signale la commande (« 1 commande
+  urgente en attente »). Comportement voulu par L7 (test `test_journee_perturbee.py`) ; noté pour mémoire
+  (question L15-22).
 - Deux sessions `pytest` lancées en même temps se marchent dessus (la base `tourneo_test` est recréée au
   début de chaque session) : une seule suite à la fois.
+
+(Retirés le 09/12 : le constat sur le ré-import des commandes reportées, corrigé par L3 — le ré-import est
+sans doublon quel que soit le statut ; et `dump.rdb` à la racine du dépôt — `dev_setup.sh` lance désormais
+Redis avec `--dir /tmp`.)
 
 ---
 
 ## 6. Écarts constatés entre l'interface et le pas-à-pas
 
 Relevés le 21/11/2026 en ouvrant chaque écran avec Playwright sur l'API réelle (`VITE_MOCKS=off`), jeu
-`demo_douala`, avant le calcul, après la publication, après la journée perturbée et après la comparaison.
+`demo_douala`, avant le calcul, après la publication, après la journée perturbée et après la comparaison ;
+**revérifiés le 09/12/2026** de la même façon (rôles supply, dispatcher et manager ; Journal, Plan,
+Chargement, Suivi, Journée, Comparaison), après J4 puis après J5, et pour E3 sur un jour à deux plans publiés.
 Aucun écran n'a échoué à s'ouvrir ; aucune requête d'API en erreur ; aucune erreur de console.
 
-| # | Écran | Écart | Conséquence pour la démo |
-|---|---|---|---|
-| E1 | Journal des événements | Le rôle `supply` reçoit « Accès refusé » sur l'écran Journal, alors que c'est là que se trouve **Déclarer une pénurie**, réservé à `supply` et `admin` (question L13-13, toujours ouverte). | À l'écran, la pénurie se déclare avec le compte administrateur ; Supply ne peut le faire que par l'API (`run_day.py --shortage`). |
-| E2 | Plan de tournées | Le sélecteur « Plan et version affichés » liste aussi la journée de référence et son rejeu sous le libellé « Version 1 · Brouillon », sans dire leur nature ; avec deux plans publiés le même jour, c'est le second (une tournée) qui s'ouvre par défaut. | Choisir « Version 3 · Publié » dans le sélecteur pour montrer le plan principal. |
-| E3 | Chargement, Suivi des livraisons | Avec deux plans publiés le même jour, deux lignes « Tournée 1 » (une par plan) se suivent sans rien qui les distingue, sinon le camion. | Les nommer par leur camion pendant la démo. |
-| E4 | Chargement | La tournée d'origine d'une panne (tournée 3) porte la pastille « Écart RM-13 » : son chargement réel (10 842 L à 15 °C) est comparé aux 7 000 L qui lui restent après le transfert d'un arrêt. Le plan et le tableau de bord, eux, ne comptent pas d'avertissement RM-13 sur cette tournée. | Conséquence du rechargement au dépôt (question L10-1) : à expliquer, ce n'est pas une erreur de chargement. |
-| E5 | Journal des événements | Les lignes n'affichent que l'heure. Une panne saisie « à 09:30 » le jour J s'affiche au-dessus d'événements saisis à « 13:16 » aujourd'hui pour ce même jour J. | Sans effet quand la démo est datée d'aujourd'hui (`--day $(date +%F)`). |
-| E6 | Journée | Après `--ab`, le résumé compte aussi les 20 commandes de la journée de référence (« 40 commandes … Livrée 38 »). | À dire pendant la démo, ou faire la comparaison sur une autre date. |
-| E7 | Toutes les cartes | Pas de fond de carte en développement (« Fond de carte non configuré — positions à l'échelle »). | Renseigner `VITE_TILES_URL` pour une démo avec fond de carte. |
+| # | Écran | Écart relevé le 21/11 | État au 09/12/2026 | Conséquence pour la démo |
+|---|---|---|---|---|
+| E1 | Journal des événements | Le rôle `supply` recevait « Accès refusé » sur l'écran Journal, où se trouve **Déclarer une pénurie** (question L13-13). | **Corrigé** : Journal ouvert à tous les rôles en lecture ; avec le compte Supply, le bouton **Déclarer une pénurie** est là (droit `events.shortage.write` réservé à `supply`). | Aucune : la pénurie se déclare à l'écran avec le compte Supply (J4, étape 6). |
+| E2 | Plan de tournées | Le sélecteur listait la journée de référence et son rejeu sous « Version 1 · Brouillon », sans leur nature ; avec deux plans publiés le même jour, le second s'ouvrait par défaut. | **Corrigé** (L5 `display_label`, L12) : chaque ligne dit la nature, le rang et le statut (« Plan n° 1 du jour — version 3 · Publié, en vigueur », « Plan n° 2 du jour — version 1 · Brouillon », « Journée de référence — … · Brouillon », « Rejeu du 12/01 — … · Brouillon ») ; le plan publié en vigueur s'ouvre par défaut. | Aucune. |
+| E3 | Chargement, Suivi des livraisons | Avec deux plans publiés le même jour, deux lignes « Tournée 1 » se suivaient sans rien qui les distingue, sinon le camion. | **Toujours ouvert, atténué** : chaque ligne porte maintenant une mention du plan, mais c'est « Plan v1 » pour les deux plans quand ils sont tous deux en version 1 (vu le 09/12 : « Tournée 1 · CE-404-AD · … · Plan v1 » et « Tournée 1 · LT-403-AC · … · Plan v1 »). Défaut décrit en L15-23. **Ne se présente plus dans le déroulé** : le second plan de J4 reste brouillon. | Si deux plans sont publiés, nommer les tournées par leur camion. |
+| E4 | Chargement | La tournée d'origine d'une panne (tournée 3) portait la pastille « Écart RM-13 » : son chargement réel était comparé au volume restant après le transfert d'un arrêt. | **Corrigé** : la tournée 3 porte « Chargement saisi, 10 842 L à 15 °C » ; seule la tournée 2 (36 °C) porte « Écart RM-13 », comme le plan et le tableau de bord. | Aucune. |
+| E5 | Journal des événements | Les lignes n'affichaient que l'heure : une panne « à 09:30 » le jour J apparaissait au-dessus d'événements saisis à « 13:16 » un autre jour. | **Contourné par l'écran, toujours ouvert sur le fond** : un événement daté d'un autre jour que le jour J affiche sa date (« 09/12/2026 23:36 ») ; la panne du jour J reste en tête (tri par heure de l'événement). L'heure de saisie (`created_at`) n'est toujours pas exposée par l'API (L10, `docs/PLAN.md` §9). Le bloc « Derniers événements » de la Journée n'affiche encore que l'heure. | Sans effet quand la démo est datée d'aujourd'hui (`--day $(date +%F)`) ; sinon, montrer la date dans le Journal. |
+| E6 | Journée | Après `--ab`, le résumé comptait aussi les 20 commandes de la journée de référence (« 40 commandes … »). | **Corrigé** (L4, 28/11) : après `--ab`, la Journée affiche « 20 commandes » (Confirmée 1, Livrée 17, Reportée 2). | Aucune. |
+| E7 | Toutes les cartes | Pas de fond de carte en développement (« Fond de carte non configuré — positions à l'échelle »). | Inchangé (réglage, pas un défaut). | Renseigner `VITE_TILES_URL` pour une démo avec fond de carte. |
+| E8 | Comparaison A / B | — (nouveau, 09/12) | **Ouvert** : la réserve « Comparaison à ressources inégales » (L7, `warnings` / `equal_resources` de `GET /comparison`) est dans le PDF mais pas à l'écran, qui affiche « OBJECTIF ATTEINT » sans réserve après une panne. Défaut décrit en L15-24. | Après J4, dire la réserve à l'oral ou montrer le PDF ; ou faire J5 sur un jour sans panne. |
 
-Non vérifié à la souris (écrans ouverts et lus, gestes non rejoués) : glisser-déposer d'un arrêt,
+Non revérifié à la souris le 09/12 (écrans ouverts et lus, gestes non rejoués) : glisser-déposer d'un arrêt,
 verrouillage, saisie d'un chargement et d'une livraison, assistant de réaffectation, import d'un fichier,
 import de la journée de référence et rejeu. Ces gestes sont couverts par les parcours Playwright des lots
-d'interface (`frontend/e2e/`), non relancés ici. Vérifiés à la souris : connexion des cinq rôles,
-**Calculer le plan**, **Publier** et sa confirmation, onglet **Suivi de la journée B**.
+d'interface (`frontend/e2e/`), dont seuls les parcours de captures L12 (`l12-shots`) ont été relancés le 09/12
+(verts, voir §7). Vérifiés à la souris le 21/11 : connexion des cinq rôles, **Calculer le plan**, **Publier**
+et sa confirmation, onglet **Suivi de la journée B**.
 
 ---
 
@@ -560,11 +621,11 @@ d'interface (`frontend/e2e/`), non relancés ici. Vérifiés à la souris : conn
   session du test.
 - **Journée A fabriquée** : heuristique naïve sur `demo_douala`. Les critères 1 et 2 restent à prouver sur
   la journée réelle d'OLA.
-- **Livraison partielle** : tant que D8 n'est pas corrigé, ne pas traiter une pénurie par « réduire »
-  pendant une démo qui va jusqu'aux livraisons.
-- **Second plan du jour** : il reprend bien les commandes à replanifier et respecte le stock restant, mais
-  il ignore les tournées déjà publiées (camions, chauffeurs, heure qu'il est) et n'apparaît pas au tableau
-  de bord (§5.3).
+- **Second plan du jour** : il tient compte des tournées déjà publiées (camions, chauffeurs, chargements
+  du jour, stock restant) et, une fois publié, apparaît au tableau de bord. Dans la journée perturbée de
+  `demo_douala`, la flotte n'a plus de chargement disponible : la commande de l'arrêt sauté reste non
+  servie (récit de J4, en attente de la décision du responsable).
+- **J5 après J4 le même jour** compare sous pénurie et sans le camion en panne : faire J5 sur un jour sans incident (voir J5).
 - **Chauffeur indisponible** (F6.2) : couvert par les tests du lot L10, pas rejoué dans les scénarios de
   bout en bout ni dans `run_day.py`.
 - **Données complétées** : cuves, régions, numéros de permis, transporteurs des jeux sont fabriqués par
@@ -572,4 +633,10 @@ d'interface (`frontend/e2e/`), non relancés ici. Vérifiés à la souris : conn
 - `run_day.py` reprend un plan publié dont il reste des tournées à faire, mais une journée entièrement
   déroulée ne se rejoue pas (base vide ou `--day` différent) ; l'arrêt qu'il déplace et la tournée qu'il
   met en panne dépendent du plan calculé.
-- Les captures de `frontend/docs/captures/` viennent de données simulées : mêmes écrans, autres chiffres.
+- Les captures de `frontend/docs/captures/` viennent soit de données simulées (`pnpm captures`), soit
+  de jeux d'essai créés par les parcours sur la vraie API (stations et camions préfixés `ZL12`, `L11`…) :
+  mêmes écrans, autres chiffres. Les captures `l12-*` ont été **régénérées le 09/12/2026**
+  (`L12_CAPTURES=1 pnpm exec playwright test --project=e2e --trace off l12-shots`) : celles du 28/11
+  montraient l'ancien libellé du plan (« Plan du jour · Version 1 ») d'avant `display_label`. Les autres
+  captures citées n'ont pas été régénérées ; leurs libellés cités dans ce document n'ont pas changé, mais
+  elles n'ont pas toutes été rouvertes une à une.
