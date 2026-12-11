@@ -210,3 +210,86 @@ indice de commande négatif, il ajoutait une livraison fantôme de la dernière 
 
 Les décisions attendues du responsable (§8) restent ouvertes.
 
+## 10. Intégration du 11/12/2026 (branche `claude/tourneo-integration-1211`)
+
+Point de départ : `claude/tourneo-l2-tournees-figees` (`688927a`, deux commits du lot L2 au-dessus de
+`claude/charming-wright-yri5q4` : créneaux et service du chauffeur prévu engagés sur un autre camion par une
+tournée figée, question M17 ; métriques du second plan du jour). Branches fusionnées, dans cet ordre, sans
+conflit textuel (`docs/QUESTIONS.md` fusionné automatiquement, les apports des deux lots y sont) :
+
+| Ordre | Branche | Tête | Contenu |
+|---|---|---|---|
+| 1 | `claude/tourneo-l15-demo-a-jour` | `2244489` | `docs/DEMO.md` rejoué et re-mesuré le 09/12 (D8, E4, A6 corrigés ; écarts E1 à E8) ; captures L12 régénérées ; `load_demo.py` ne saisit plus que les stocks du jour non renseignés (L15-21) ; questions L15-21 à L15-25 |
+| 2 | `claude/tourneo-l10-journal-penurie` | `b9079c7` | `EventOut.created_at` et heure de saisie dans le Journal (L10-27) ; pénurie après une panne : le chargement du camion en panne reste compté, un stock inférieur au chargé est refusé (`stock_below_loaded`, L10-26) |
+
+### État vérifié
+
+| Vérification | Résultat |
+|---|---|
+| Migrations | `alembic upgrade heads` : **une seule tête** (`l4_depot_stock_effacable`), pas de migration de fusion |
+| Types de l'API | `./scripts/gen_api_types.sh` : aucun changement |
+| Back-end | Suite complète, tests lents compris : **827 réussis, 1 ignoré** (`rclone` absent), 828 collectés ; `ruff check` et `ruff format --check` verts |
+| Interface | `pnpm install --frozen-lockfile`, lint, **333 tests** (22 fichiers), build : verts |
+| Démonstration, base neuve | `load_demo.py demo_douala` puis `--compute` (6 tournées, 105,9 km, 20 / 20), `run_day.py --until publish` puis `--shortage --breakdown` : **sorties identiques à `docs/DEMO.md` J1 à J4**, chiffres et messages compris ; sur une seconde base neuve, `run_day.py` sans option : 20 commandes livrées, second plan publié et exécuté |
+| Journal à l'écran | « 31 événements », filtres de `DEMO.md` J4 étape 8 ; la panne affiche « 09:30 · saisi le 11/12/2026 à 11:00 » |
+| Bout en bout | `test_journee_perturbee.py`, `test_journee_complete.py`, `test_product_shortage.py` : 19 réussis |
+| Parcours de navigateur | API avec `TOURNEO_RATE_LIMIT_ENABLED=false`, worker Celery, base préparée par `dev_setup.sh` : **deux passes complètes vertes sans vider la base**, 23 réussis et 5 captures ignorées à chaque passe |
+
+**Écart 826 / 899.** `pytest --collect-only` donne **827** tests sur chacune des deux branches (L15 : 826 réussis
++ 1 ignoré, comme annoncé) et 828 après fusion (+1 dans `test_jeux_importables.py` par L15, +1 dans
+`test_product_shortage.py` par L10). Le chiffre de 899 annoncé par L10 ne se retrouve ni sur sa branche, ni sur
+l'ancienne `claude/tourneo-l10-evenements` (754), ni en ajoutant les tests de l'interface (827 + 333) : il ne
+correspond pas au contenu poussé.
+
+### Cohérence entre lots
+
+- **Démonstration × règle de L10** : `run_day.py --shortage --breakdown` déclare la pénurie **avant** la panne
+  (« déjà chargé 0 L » reste exact) ; la règle de L10 ne change donc rien au déroulé scripté. Déclarée **après**
+  la panne sur ces mêmes données, une pénurie de gasoil à 1 L ou à 30 000 L est refusée (`stock_below_loaded`,
+  « 33 000 L de GASOIL ont déjà été chargés ») sans rien écrire. Le déroulé à l'écran (J4, étapes 5 puis 6) suit
+  cet ordre : le stock saisi doit y couvrir ce qui est déjà parti.
+- **Contradiction L10 × L1 (RM-08)** : après une panne, l'alerte de pénurie compte le produit resté dans le
+  camion en panne, RM-08 (`rules.py`) non. Choix le plus prudent conservé (celui de L10), aucune règle changée ;
+  noté dans `docs/questions/l10-evenements.md` (L10-26 et remarques d'intégration).
+
+### Corrections d'intégration
+
+| Cause | Correction | Fichier |
+|---|---|---|
+| L10 expose l'heure de saisie ; `DEMO.md` (L15) la disait absente (écart E5) | Étape 8 de J4 et E5 mises à jour avec l'affichage constaté | `docs/DEMO.md` |
+| Chiffre de la suite du back-end antérieur à L10 | 827 réussis, 1 ignoré après intégration | `docs/DEMO.md` §4 |
+| M17 et L15-25 absents de la consolidation | Deux lignes ajoutées | `docs/QUESTIONS.md` |
+
+Aucune correction de code ni de données de test de l'interface n'a été nécessaire (L10 les avait complétées).
+
+**Constat sur l'environnement** : le paquet PostGIS d'Ubuntu était compilé pour PostgreSQL 16.16, le serveur
+du conteneur était en 16.15 (`undefined symbol: heap_datum_check`) ; mise à jour du serveur par `apt`, hors dépôt
+(déjà signalé dans `docs/DEMO.md` §2.1). **Fragilité des parcours** : `referentiels.e2e.ts` (« importer le fichier
+modèle des stations ») échoue quand la base contient plus de 50 stations dont les codes passent avant `ST-…` (vu
+avec le jeu `demo_douala` chargé en plus des parcours : la station importée est en page 2 du tableau). Sans
+effet sur une base préparée par `dev_setup.sh` seul ; à rendre indépendant de la pagination (lot L9).
+
+### Travail restant
+
+| Lot | Reste à faire |
+|---|---|
+| L1 / L10 | Selon la décision L10-26 : aligner RM-08 sur l'alerte de pénurie (ou l'inverse) pour le produit resté dans un camion en panne. |
+| L7 / L14 | Écart E8 (L15-24) : afficher à l'écran Comparaison la réserve « ressources inégales » ; verdict global selon L15-25. |
+| L13 | Écart E3 (L15-23) : distinguer deux plans publiés en version 1 dans Chargement et Suivi. Bloc « Derniers événements » de la Journée (L11) : heure de l'événement seulement. |
+| L9 | Parcours `referentiels.e2e.ts` indépendant de la pagination ; retirer l'import des dépôts du contrôle préalable et, si possible, l'ordre imposé de `e2e/run.mjs`. |
+| L13 / L11 | Vérifier « livrée en partie » (L13) et le bandeau `pending_draft` (L11) contre la vraie API, au-delà des parcours existants. |
+
+### Décisions attendues du responsable
+
+| Sujet | Question | Appliqué aujourd'hui |
+|---|---|---|
+| Chauffeur engagé sur un autre camion (M17) | Un chauffeur de réserve du transporteur prend-il le camion, ou le camion attend-il le retour du chauffeur du jour ? | Le camion attend son chauffeur (RM-02, RM-11) ; aucun chauffeur de réserve tenté |
+| Comparaison sous pénurie (L15-25) | Le verdict « Objectif atteint » ne porte que sur le kilométrage, même quand B sert moins de commandes que A (B 19 / 20, A 20 / 20 en comparant après la journée perturbée). Verdict global sur les trois critères ? | Kilométrage seul, trois critères affichés à côté ; la démo fait J5 un jour sans incident |
+| Produit resté dans un camion en panne (L10-26) | Transbordé ou perdu pour le dépôt ? RM-08 doit-il le compter, comme l'alerte de pénurie ? | Prudent : ce qui a quitté le dépôt n'y est plus (pénurie) ; RM-08 inchangé |
+| Récit de la démonstration (§8) | Commande de l'arrêt sauté non resservie dans la journée perturbée : relever les chargements par jour du dépôt de démonstration ou l'assumer ? | Commande non servie, second plan en brouillon (RM-15) |
+| Publication après un incident (§8) | L'assistant demande la publication pour la suite d'un même incident. | Oui (L13) |
+| Seuil « entièrement livrée » (§8) | 98 % du volume demandé (tolérance de chargement) : paramètre distinct ? | Tolérance de chargement, 2 % (L6) |
+| Journal d'audit (§8) | Administration ouverte à la direction, réduite à l'onglet d'audit. | Oui (L9) |
+| Bandeau « version en brouillon » (§8) | À part, au-dessus des alertes de la Journée. | À part (L11) |
+
+Fusion dans `claude/charming-wright-yri5q4` : à décider par le responsable (non faite).
