@@ -13,13 +13,10 @@ NEAR = [station("S1", 4.08, 9.72), station("S2", 4.02, 9.74), station("S3", 4.10
 # Règles qui comptent le produit à bord dans la version V2 (lot V2, livré en parallèle) : tant que
 # `rules.py` n'en tient pas compte, leurs violations sur un plan avec produit à bord ne sont pas
 # opposables au moteur ; les invariants indépendants de `helpers.check_invariants` font foi.
-ON_BOARD_RULES = {"RM-05", "RM-06", "RM-07", "RM-08", "RM-14"}
-
-
 def _solve(problem: PlanningProblem, matrix):
     result = solve(problem, matrix)
     assert check_invariants(problem, matrix, result) == []
-    ignored = ON_BOARD_RULES if problem.on_board else set()
+    ignored: set[str] = set()  # règles V2 intégrées : RM-05/06/07/08/14 comptent le produit à bord
     blocking = [
         v
         for v in result.violations
@@ -212,3 +209,33 @@ def test_RJ_03_jeu_demo_douala_avec_produit_a_bord_invariants():
     )
     # Le stock de gasoil (20 000 L) ne suffit pas seul : le produit à bord (10 300 L) a servi.
     assert gasoil_planned > 20_000 or gasoil_planned >= gasoil_requested * 0.99
+
+
+def test_V3_8_tournee_figee_deja_chargee_pas_deduite_deux_fois():
+    """Une tournée figée déjà chargée a quitté le déplaçable constaté (RM-08 V2) : le moteur ne la déduit
+    pas une seconde fois du stock projeté ; une tournée figée pas encore chargée, si."""
+    from app.planning.domain import DeliveryD, StopD, TripD
+    from app.planning.engine.context import build_context
+
+    def locked(loaded: bool) -> TripD:
+        return TripD(
+            seq=1,
+            truck_id="T1",
+            depot_id="DEP",
+            driver_id="DRV-T1",
+            start_s=6 * H,
+            stops=[StopD(seq=1, station_id="S1", deliveries=[DeliveryD("O1", "GASOIL", 4000)])],
+            loads=[CompartmentLoadD("T1-C1", "GASOIL", 4000)],
+            locked=True,
+            loaded=loaded,
+        )
+
+    for loaded, expected in ((True, 10_000.0), (False, 6_000.0)):
+        problem, matrix = make_problem(
+            stations=NEAR,
+            orders=[order("O1", "S1", 4000, "GASOIL")],
+            trucks=[truck("T1")],
+            stocks={("DEP", "GASOIL"): 10_000.0},
+            locked_trips=[locked(loaded)],
+        )
+        assert build_context(problem, matrix).stock_left("DEP", "GASOIL") == expected

@@ -213,6 +213,12 @@ def build_context(problem: PlanningProblem, matrix: Matrix) -> Context:
     locked_order_ids: set[str] = set()
     for trip in problem.locked_trips:
         locked_by_truck.setdefault(trip.truck_id, []).append(trip)
+        for stop in trip.stops:
+            locked_order_ids.update(d.order_id for d in stop.deliveries)
+        if trip.loaded or not trip.loads_at_depot:
+            # Déjà chargée : son volume a quitté le déplaçable constaté (V3-8, RM-08 V2) ; sans chargement au
+            # dépôt (RP-02, RP-03, RJ-03) : rien ne sort du stock.
+            continue
         # Seul le chargement au dépôt sort du stock : le produit déjà à bord n'en vient pas (RS-09).
         volumes = loaded_volumes(trip.volumes_by_product(), trip.on_board)
         if not trip.volumes_by_product():
@@ -224,8 +230,6 @@ def build_context(problem: PlanningProblem, matrix: Matrix) -> Context:
             key = (trip.depot_id, product_id)
             if key in stock:
                 stock[key] = max(0.0, stock[key] - volume)
-        for stop in trip.stops:
-            locked_order_ids.update(d.order_id for d in stop.deliveries)
 
     affectable = [t for t in problem.trucks if t.affectable and t.compartments]
     drivers = expected_drivers(problem, affectable)
