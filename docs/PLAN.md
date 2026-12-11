@@ -295,3 +295,30 @@ vérifications L13 / L11 contre la vraie API sont faits.
 | Bandeau « version en brouillon » (§8) | À part, au-dessus des alertes de la Journée. | À part (L11) |
 
 Fusion dans `claude/charming-wright-yri5q4` : à décider par le responsable (non faite).
+
+### Lot « écrans » du 11/12/2026 (branche `claude/tourneo-lot-ecrans-1211`)
+
+Parti de `claude/tourneo-integration-1211`. Fait :
+
+| Point | Contenu | Fichiers d'autres lots touchés |
+|---|---|---|
+| E3 (L15-23) | `TripLoadingOut` porte `plan_display_label` et `plan_is_current` (calculés par `views.plan_context` de L5) ; Chargement et Suivi affichent « Plan n° 1 du jour — version 1 · Publié, en vigueur » quand plusieurs plans sont publiés ; « Derniers événements » de la Journée affiche l'heure de saisie quand elle diffère | `backend/app/loading/` (L6), `features/day/RecentEvents.tsx`, `i18n/screens/day.ts` (L11) |
+| E8 (L15-24) | Réserve « ressources inégales » (`warnings`) dans le bandeau du verdict de la Comparaison ; verdict inchangé (L15-25) | `features/comparison/` (L14) |
+| Parcours (L9) | `referentiels.e2e.ts` indépendant de la pagination (recherche du tableau, nettoyage sur toutes les pages) ; contrôle préalable sans import de dépôts (`l9-seed.ts` retiré) ; jeu L11 avec son propre dépôt `L11-SCDP-DLA` ; **plus d'ordre imposé dans `run.mjs`** (un seul lancement) | `e2e/l11-seed.ts` (L11) |
+| Vraie API (L13, L11) | Livraison à 90 % (`l13-execution.e2e.ts`) : commande `confirmed`, `remaining_l` = demandé − livré, mention conservée après rechargement ; bandeau `pending_draft` de la Journée sur la version née d'une panne (`l13-evenements.e2e.ts`) | — |
+
+**Défaut trouvé et corrigé** : au Suivi, après une livraison, ni la confirmation ni l'annonce « Commande livrée
+en partie » n'apparaissaient contre la vraie API (rappels de `mutate` perdus quand la carte est remontée
+pendant le rechargement) ; `StopCard` passe à `mutateAsync`. Le même motif (`mutate(…, { onSuccess })` suivi
+d'une invalidation) peut exister ailleurs : non recherché.
+
+| Vérification | Résultat |
+|---|---|
+| Back-end | Suite complète : **828 réussis, 1 ignoré** (`rclone` absent) ; `ruff check` et `ruff format --check` verts |
+| Interface | lint, **339 tests** (22 fichiers), build : verts |
+| Types de l'API | régénérés (`TripLoadingOut`) |
+| Parcours, base neuve sans ordre imposé | passe A : 3 contrôles préalables + **19 réussis, 5 captures ignorées** |
+| Parcours, même base | passes B et C : 19 réussis, 5 ignorées chacune (une première passe, avant le correctif de `StopCard`, avait 1 échec : celui qui a révélé le défaut) |
+
+Environnement : serveur PostgreSQL mis à jour par `apt` puis redémarré (PostGIS compilé pour une version plus
+récente), hors dépôt, comme au §10.
