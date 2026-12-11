@@ -282,6 +282,10 @@ const TYPE_LABELS: Record<string, string> = {
   replan: "Recalcul du plan",
   loading_recorded: "Chargement enregistré",
   delivery_recorded: "Livraison enregistrée",
+  stock_count: "Inventaire de stock",
+  stock_receipt: "Réception au dépôt",
+  on_board_outcome: "Issue du produit à bord",
+  truck_repaired: "Remise en service d'un camion",
 };
 const liters = (value: number) => `${Math.round(value).toLocaleString("fr-FR").replace(/\s/g, " ")} L`;
 
@@ -863,6 +867,11 @@ export function eventsHandlers(scenario: EventsScenario) {
           transferred_stop_ids: kind === "truck" ? pending.map((stop) => stop.id) : [],
           kept_stop_ids: kind === "truck" ? kept.map((stop) => stop.id) : [],
           other_impacted_trips: scenario.otherImpactedTrips,
+          option: kind === "truck" ? "reload_at_depot" : null,
+          location: null,
+          on_board: [],
+          movement_ids: [],
+          released_order_ids: [],
         };
         scenario.otherImpactedTrips = [];
         return HttpResponse.json(out);

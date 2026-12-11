@@ -383,6 +383,10 @@ export const fr = {
       replan: "Recalcul",
       loading_recorded: "Chargement",
       delivery_recorded: "Livraison",
+      stock_count: "Inventaire",
+      stock_receipt: "Réception",
+      on_board_outcome: "Produit à bord",
+      truck_repaired: "Remise en service",
     },
     expiry: {
       expired: (date: string) => `Expiré le ${date}`,

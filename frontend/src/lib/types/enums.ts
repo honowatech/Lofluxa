@@ -89,5 +89,9 @@ export const EVENT_TYPES = [
   "replan",
   "loading_recorded",
   "delivery_recorded",
+  "stock_count",
+  "stock_receipt",
+  "on_board_outcome",
+  "truck_repaired",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];

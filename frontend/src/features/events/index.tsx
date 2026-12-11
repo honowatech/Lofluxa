@@ -44,6 +44,10 @@ const TYPE_STYLE: Record<EventType, { icon: LucideIcon; tone: Tone }> = {
   replan: { icon: RefreshCw, tone: "info" },
   loading_recorded: { icon: Fuel, tone: "primary" },
   delivery_recorded: { icon: PackageCheck, tone: "primary" },
+  stock_count: { icon: ClipboardCheck, tone: "info" },
+  stock_receipt: { icon: PackageCheck, tone: "info" },
+  on_board_outcome: { icon: Droplets, tone: "warning" },
+  truck_repaired: { icon: Truck, tone: "success" },
 };
 const FALLBACK_STYLE = { icon: ClipboardCheck, tone: "neutral" as Tone };
 const SHORTAGE_TONE: Record<ShortageStatus, Tone> = {
