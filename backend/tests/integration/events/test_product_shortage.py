@@ -440,3 +440,59 @@ async def test_heure_de_la_penurie_et_de_sa_resolution(client, auth_headers, wor
     )
     times = {e["action"]: e["occurred_at"] for e in journal.json()["items"]}
     assert times["declared"] == iso(at(9, 15)) and times["shortage_resolution"] == iso(at(9, 40))
+
+
+async def test_RM_08_penurie_apres_une_panne_le_produit_charge_reste_hors_stock(
+    client, auth_headers, world, published, spare
+):
+    """Panne juste après le chargement de la tournée 1 (gasoil 8 000 L), puis pénurie de gasoil.
+
+    La spec (F6.1, F6.3, RM-08, RM-19) ne dit pas ce que devient le produit resté dans le camion en
+    panne (question L10-1). Valeur prudente : ce qui a quitté le dépôt n'y est plus. Les 8 000 L
+    chargés sur la tournée d'origine restent « déjà chargés », et la tournée de remplacement, qui
+    recharge au dépôt, attend à nouveau 8 000 L de ce même stock.
+    """
+    from tests.integration.events.helpers import start_trip
+
+    headers = await auth_headers("dispatcher")
+    trip1 = trip_by_seq(await get_plan(client, headers, published.id), 1)
+    await start_trip(client, headers, trip1)
+    breakdown = await client.post(
+        "/events/truck-breakdown",
+        json={"trip_id": trip1["id"], "replacement_truck_id": str(spare.truck.id)},
+        headers=headers,
+    )
+    assert breakdown.status_code == 200, breakdown.text
+    breakdown = breakdown.json()
+    assert breakdown["published"] is True, breakdown["violations"]
+    assert breakdown["kept_stop_ids"] == []  # rien de livré : la tournée d'origine est vide
+
+    # Un stock inférieur à ce qui a quitté le dépôt est incohérent, comme sans panne.
+    refused = await client.post(
+        "/events/product-shortage", json=_declare(world, liters=1), headers=await auth_headers("supply")
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "stock_below_loaded"
+    assert refused.json()["details"][0]["loaded_l"] == 8000
+
+    # 20 000 L au total : 8 000 déjà partis, 12 000 pour le remplacement (8 000) et la tournée 2 (9 000).
+    body = await _open_shortage(client, auth_headers, world, liters=20000)
+    assert body["loaded_l"] == 8000 and body["remaining_l"] == 12000
+    assert body["planned_unloaded_l"] == 17000 and body["shortfall_l"] == 5000
+    # Tournée 2 (départ 06:00) couverte en entier ; la tournée de remplacement n'a plus que 3 000 L.
+    replacement = body["impacted_trips"]
+    assert [(t["trip_id"], t["planned_l"], t["covered_l"], t["shortfall_l"]) for t in replacement] == [
+        (breakdown["new_trip_id"], 8000, 3000, 5000)
+    ]
+    assert "déjà chargé 8 000 L" in body["event"]["summary"]
+
+    # La tournée de remplacement réduite à 3 000 L : plus aucune tournée impactée, l'alerte est close.
+    resolved = await client.post(
+        f"/events/{body['event']['id']}/resolve",
+        json={"resolutions": [{"trip_id": breakdown["new_trip_id"], "action": "reduce"}]},
+        headers=headers,
+    )
+    assert resolved.status_code == 200, resolved.text
+    resolved = resolved.json()
+    assert resolved["status"] == "resolved" and resolved["impacted_trips"] == []
+    assert resolved["event"]["payload"]["impacted_trips"][0]["resolution"]["to_l"] == 3000

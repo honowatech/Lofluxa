@@ -307,7 +307,11 @@ test("pénurie produit : déclarée par l'écran (supply), traitée par le dispa
   browser,
 }) => {
   // Stock total du jour = déjà chargé + 4 000 L : les tournées de gasoil non chargées ne sont plus couvertes.
-  const loaded = gasoil(loadedTrip);
+  // Le « déjà chargé » compte aussi le chargement du camion tombé en panne : ce produit a quitté le dépôt,
+  // la tournée de remplacement recharge (question L10-26, valeur prudente).
+  const loaded = [broken, loadedTrip]
+    .filter((trip) => trip.depot_id === broken.depot_id)
+    .reduce((sum, trip) => sum + gasoil(trip), 0);
   const stock = loaded + 4000;
 
   // Supply voit le Journal et déclare ; l'assistant de réaffectation ne lui est pas proposé.
