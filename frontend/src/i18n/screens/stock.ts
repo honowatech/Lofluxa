@@ -196,8 +196,8 @@ export const stockTexts = {
       "RS-11 : choisissez l'issue, par compartiment ou en bloc. Tant qu'aucune issue n'est choisie, le produit reste en transit (RS-12).",
     compartments: "Compartiments concernés",
     allCompartments: "Tout le camion",
-    compartmentLine: (position: number, product: string, volume: string, origin: string) =>
-      `C${position} — ${product} — ${volume} (origine ${origin})`,
+    compartmentLine: (position: number, product: string, volume: string, origin: string | null) =>
+      `C${position} — ${product} — ${volume}${origin ? ` (origine ${origin})` : ""}`,
     outcome: "Issue",
     outcomes: {
       return: "Retour en cuve",

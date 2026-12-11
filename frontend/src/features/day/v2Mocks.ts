@@ -1,14 +1,21 @@
 /**
- * Doublures MSW des routes multi-jours (CONTRATS §9.2, lot V5) consommées par la Journée, d'après le contrat :
- *   GET  /availability/periods?resource=&id=&from=&to=   indisponibilités avec début et fin ouverte (RJ-02)
- *   GET  /orders/to-replan?day=                          commandes à replanifier (RJ-04)
- *   POST /orders/replan {order_ids, day}                 reconfirmation en lot
- * et les alertes nouvelles du tableau de bord (`mockV2Alerts`, RS-02 / RS-03 / RS-12).
+ * Doublures MSW (mode `full` et tests) des routes multi-jours consommées par la Journée, aux formes du back-end :
+ *   GET  /availability/periods?resource=&id=&from=&to=   Page[PeriodOut] (RJ-02 ; `from`, `to` : jours locaux)
+ *   GET  /orders/to-replan?day=                          Page[OrderToReplanOut] (RJ-04)
+ *   POST /orders/replan {order_ids, day}                 ReplanOut (résultat par commande)
+ * et les alertes de stock du tableau de bord (`mockV2Alerts`, RS-02 / RS-03 / RS-12).
  */
 import { http, HttpResponse, type HttpHandler } from "msw";
 
 import { addDays, dayBoundsUtc, todayLocal } from "@/lib/format";
-import type { AvailabilityPeriodOut, IsoDate, OrderToReplanOut, Schema } from "@/lib/types";
+import type {
+  AvailabilityPeriodOut,
+  IsoDate,
+  OrdersReplanOut,
+  OrderToReplanOut,
+  Schema,
+  UnavailabilityKind,
+} from "@/lib/types";
 import { db, type Db } from "@/mocks/db";
 import { API, authenticate, authorize, readJson, validation } from "@/mocks/handlers/helpers";
 
@@ -29,39 +36,82 @@ export function seedPeriods(source: Db, today: IsoDate = todayLocal()): Availabi
     new Date(
       Date.parse(dayBoundsUtc(day).from) + (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3))) * 60_000,
     ).toISOString();
+  const KIND_LABELS: Record<UnavailabilityKind, string> = {
+    breakdown: "Panne",
+    maintenance: "Maintenance",
+    leave: "Congé",
+    other: "Indisponible",
+  };
+  const period = (
+    id: string,
+    resource: "truck" | "driver",
+    resourceId: string,
+    label: string,
+    kind: UnavailabilityKind,
+    startsAt: string,
+    endsAt: string | null,
+    reason: string | null,
+    eventId: string | null,
+  ): AvailabilityPeriodOut => ({
+    id,
+    resource,
+    resource_id: resourceId,
+    truck_id: resource === "truck" ? resourceId : null,
+    driver_id: resource === "driver" ? resourceId : null,
+    label,
+    kind,
+    kind_label: KIND_LABELS[kind],
+    reason,
+    starts_at: startsAt,
+    ends_at: endsAt,
+    open: endsAt === null,
+    event_id: eventId,
+    created_at: startsAt,
+    created_by: null,
+  });
   return [
-    {
-      id: "period-broken",
-      resource: "truck",
-      resource_id: broken.id,
-      resource_label: broken.plate,
-      start_at: start(addDays(today, -2), "10:40"),
-      end_at: null,
-      reason: "Panne : boîte de vitesses",
-      event_id: "event-breakdown-357",
-    },
-    {
-      id: "period-maintenance",
-      resource: "truck",
-      resource_id: maintenance.id,
-      resource_label: maintenance.plate,
-      start_at: start(addDays(today, -1), "06:00"),
-      end_at: start(addDays(today, 2), "18:00"),
-      reason: "Maintenance programmée",
-      event_id: null,
-    },
-    {
-      id: "period-leave",
-      resource: "driver",
-      resource_id: onLeave.id,
-      resource_label: onLeave.full_name,
-      start_at: start(today, "00:00"),
-      end_at: start(addDays(today, 5), "00:00"),
-      reason: "Congé annuel",
-      event_id: null,
-    },
+    period(
+      "period-broken",
+      "truck",
+      broken.id,
+      broken.plate,
+      "breakdown",
+      start(addDays(today, -2), "10:40"),
+      null,
+      "Panne : boîte de vitesses",
+      "event-breakdown-357",
+    ),
+    period(
+      "period-maintenance",
+      "truck",
+      maintenance.id,
+      maintenance.plate,
+      "maintenance",
+      start(addDays(today, -1), "06:00"),
+      start(addDays(today, 2), "18:00"),
+      "Maintenance programmée",
+      null,
+    ),
+    period(
+      "period-leave",
+      "driver",
+      onLeave.id,
+      onLeave.full_name,
+      "leave",
+      start(today, "00:00"),
+      start(addDays(today, 5), "00:00"),
+      "Congé annuel",
+      null,
+    ),
   ];
 }
+
+/** Libellés de `OrderToReplanOut.reason` (le serveur envoie `reason_label`). */
+const REPLAN_REASON_LABELS: Record<OrderToReplanOut["reason"], string> = {
+  not_served: "Non servie",
+  postponed: "Reportée",
+  remainder: "Reliquat non livré",
+};
 
 /** Commandes restées à servir (RJ-04) : reliquat, report, non servie ; une urgente garde sa priorité. */
 export function seedToReplan(source: Db, today: IsoDate = todayLocal()): OrderToReplanOut[] {
@@ -73,7 +123,7 @@ export function seedToReplan(source: Db, today: IsoDate = todayLocal()): OrderTo
     requested: number,
     remaining: number,
     ageDays: number,
-    reason: string,
+    reason: OrderToReplanOut["reason"],
     priority: OrderToReplanOut["priority"] = "normal",
   ): OrderToReplanOut => {
     const station = source.stations[stationIndex];
@@ -106,16 +156,20 @@ export function seedToReplan(source: Db, today: IsoDate = todayLocal()): OrderTo
       origin_day: origin,
       age_days: ageDays,
       reason,
+      reason_label: REPLAN_REASON_LABELS[reason],
     };
   };
   return [
-    order(1, 3, "GASOIL", 12000, 4200, 1, "Reliquat non livré (livraison partielle)", "urgent"),
-    order(2, 6, "SUPER", 9000, 9000, 1, "Arrêt sauté : station fermée"),
-    order(3, 10, "GASOIL", 15000, 15000, 3, "Reportée (pénurie produit)"),
+    order(1, 3, "GASOIL", 12000, 4200, 1, "remainder", "urgent"),
+    order(2, 6, "SUPER", 9000, 9000, 1, "not_served"),
+    order(3, 10, "GASOIL", 15000, 15000, 3, "postponed"),
   ];
 }
 
-/** Alertes nouvelles du tableau de bord, dans la forme `DashboardAlertOut` (hypothèse V6 sur la charge utile). */
+/**
+ * Alertes de stock du tableau de bord, dans la forme `DashboardAlertOut` et avec les charges utiles du back-end
+ * (`app/events/onboard.py`, `app/stock/service.py`).
+ */
 export function mockV2Alerts(stock: StockMocks | null, source: Db = db): DashboardAlert[] {
   const now = Date.now();
   const base = {
@@ -125,6 +179,8 @@ export function mockV2Alerts(stock: StockMocks | null, source: Db = db): Dashboa
     event_id: null,
     event_type: null,
   } satisfies Partial<DashboardAlert>;
+  const depotId = (code: string) => source.depots.find((d) => d.code === code)?.id ?? null;
+  const productId = (code: string) => source.products.find((p) => p.code === code)?.id ?? null;
   const alerts: DashboardAlert[] = [];
   for (const truck of stock ? unsettledTrucks(stock.state(), source) : []) {
     alerts.push({
@@ -134,7 +190,7 @@ export function mockV2Alerts(stock: StockMocks | null, source: Db = db): Dashboa
       code: "on_board_unsettled",
       message: `${truck.plate} : ${new Intl.NumberFormat("fr-FR").format(truck.volume_l)} L à bord après la fin de tournée, aucune issue choisie.`,
       occurred_at: new Date(now - 2 * HOUR).toISOString(),
-      payload: { truck_id: truck.truck_id },
+      payload: { truck_id: truck.truck_id, truck_plate: truck.plate, volume_l: truck.volume_l, lines: [] },
     });
   }
   alerts.push(
@@ -145,7 +201,16 @@ export function mockV2Alerts(stock: StockMocks | null, source: Db = db): Dashboa
       code: "stock_variance",
       message: "Inventaire SCDP-DLA gasoil : écart de −350 L avec le déplaçable calculé.",
       occurred_at: new Date(now - 6 * HOUR).toISOString(),
-      payload: null,
+      payload: {
+        movement_id: "mock-count-variance",
+        depot_id: depotId("SCDP-DLA"),
+        product_id: productId("GASOIL"),
+        movable_l: 41_650,
+        computed_l: 42_000,
+        variance_l: -350,
+        variance_pct: 0.83,
+        threshold_pct: 0.5,
+      },
     },
     {
       ...base,
@@ -154,7 +219,13 @@ export function mockV2Alerts(stock: StockMocks | null, source: Db = db): Dashboa
       code: "receipt_overdue",
       message: "Réception SCDP-DLA super de 45 000 L prévue il y a 4 h, non confirmée.",
       occurred_at: new Date(now - 4 * HOUR).toISOString(),
-      payload: null,
+      payload: {
+        movement_id: "mock-receipt-overdue",
+        depot_id: depotId("SCDP-DLA"),
+        product_id: productId("SUPER"),
+        volume_l: 45_000,
+        expected_at: new Date(now - 4 * HOUR).toISOString(),
+      },
     },
   );
   return alerts;
@@ -186,12 +257,15 @@ export function createDayV2Mocks() {
       const id = params.get("id");
       const from = params.get("from");
       const to = params.get("to");
+      // `from`, `to` : jours locaux inclus (le serveur les convertit en bornes de journée).
+      const start = from ? dayBoundsUtc(from).from : null;
+      const end = to ? dayBoundsUtc(to).to : null;
       const rows = state().periods.filter(
         (period) =>
           (!resource || period.resource === resource) &&
           (!id || period.resource_id === id) &&
-          (!to || Date.parse(period.start_at) < Date.parse(to)) &&
-          (!from || period.end_at === null || Date.parse(period.end_at) > Date.parse(from)),
+          (!end || Date.parse(period.starts_at) < Date.parse(end)) &&
+          (!start || period.ends_at === null || Date.parse(period.ends_at) > Date.parse(start)),
       );
       return HttpResponse.json({ items: rows, total: rows.length, limit: 500, offset: 0 });
     }),
@@ -201,7 +275,7 @@ export function createDayV2Mocks() {
       if (user instanceof Response) return user;
       const day = new URL(request.url).searchParams.get("day") ?? todayLocal();
       // Une commande d'origine postérieure au jour consulté n'est pas encore « à replanifier ».
-      const rows = state().toReplan.filter((order) => order.origin_day < day);
+      const rows = state().toReplan.filter((order) => (order.origin_day ?? order.day) < day);
       return HttpResponse.json({ items: rows, total: rows.length, limit: 500, offset: 0 });
     }),
 
@@ -217,11 +291,15 @@ export function createDayV2Mocks() {
       s.replanCalls.push({ order_ids: ids, day });
       const moved = s.toReplan.filter((order) => ids.includes(order.id));
       s.toReplan = s.toReplan.filter((order) => !ids.includes(order.id));
-      const items = moved.map(({ origin_day: _o, age_days: _a, reason: _r, ...order }) => ({
-        ...order,
-        day,
+      const results = moved.map(({ age_days: _a, reason: _r, reason_label: _l, ...order }) => ({
+        order_id: order.id,
+        ok: true,
+        order: { ...order, day, origin_day: order.origin_day ?? order.day },
+        warnings: [],
+        error: null,
       }));
-      return HttpResponse.json({ items, total: items.length, limit: 500, offset: 0 });
+      const out: OrdersReplanOut = { day, replanned: results.length, failed: 0, results };
+      return HttpResponse.json(out);
     }),
   ];
   return { state, handlers };

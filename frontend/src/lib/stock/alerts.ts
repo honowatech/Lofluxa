@@ -1,9 +1,9 @@
 /**
- * Alertes nouvelles de l'addendum V2 (CONTRATS §9.2), portées par `GET /dashboard` → `alerts[]` :
- *   `on_board_unsettled` (RS-12, lot V4), `stock_variance` (RS-02, lot V1), `receipt_overdue` (RS-03, lot V1).
+ * Alertes de stock de l'addendum V2, portées par `GET /dashboard` → `alerts[]` (`source = "stock"`) :
+ *   `on_board_unsettled` (RS-12), `stock_variance` (RS-02), `receipt_overdue` (RS-03).
  * Une seule traduction (règle, titre, lien vers l'endroit où la traiter) pour la Journée et la cloche.
- * Charge utile lue si présente (hypothèse V6) : `payload.truck_id`, `payload.depot_id`, `payload.product_id`,
- * `payload.movement_id`.
+ * Charge utile : `on_board_unsettled` porte `truck_id` (ouvre directement l'issue du camion) ; les deux autres
+ * portent `movement_id`, `depot_id`, `product_id`.
  */
 import { fr } from "@/i18n/fr";
 import type { AppAlert } from "@/lib/alerts";

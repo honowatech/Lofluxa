@@ -132,7 +132,7 @@ export function OnBoardSettleDialog({
   // Dépôt de retour proposé : celui d'origine du premier compartiment (modifiable).
   useEffect(() => {
     if (outcome !== "return" || depotId || !depots.data) return;
-    const origin = depots.data.find((depot) => depot.code === lines[0]?.origin_depot_code);
+    const origin = depots.data.find((depot) => depot.id === lines[0]?.origin_depot_id);
     if (origin) setDepotId(origin.id);
   }, [outcome, depotId, depots.data, lines]);
 

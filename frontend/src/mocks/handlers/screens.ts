@@ -97,7 +97,7 @@ export function createScreenHandlers(): HttpHandler[] {
 
   return [
     combineHandlers([
-      // Addendum V2 (lot V6) : routes nouvelles du contrat §9.2 et extensions (panne à quatre options) d'abord.
+      // Addendum V2 : routes du stock, du multi-jours et extensions (panne à quatre options) d'abord.
       ...v2.handlers,
       // Le journal d'abord : ses doublures filtrent `/events` par jour et paginent, celles de la Journée
       // (aperçu des derniers événements) répondent pour tout jour avec un total fixe.

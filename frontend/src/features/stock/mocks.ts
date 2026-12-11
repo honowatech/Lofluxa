@@ -1,7 +1,6 @@
 /**
- * Doublures MSW des routes « stock dans le temps » et « produit à bord » (CONTRATS §9.2, lots V1 et V4), d'après
- * le contrat — routes non livrées au moment du lot V6 : `src/mocks/handlers/index.ts` les range dans
- * `undelivered` (mode `partial`) et `screens.ts` les sert en mode `full`.
+ * Doublures MSW des routes « stock dans le temps » et « produit à bord » (lots V1 et V4), aux formes du back-end
+ * (types générés) : servies en mode `full` (`screens.ts`) et dans les tests ; le mode `partial` va à la vraie API.
  *
  * Petit registre de mouvements cohérent avec les règles de l'addendum : déplaçable = dernier inventaire − chargements
  * + réceptions réalisées + retours depuis cet inventaire (RS-01, RS-03) ; écart d'inventaire (RS-02) ; projection
@@ -14,8 +13,10 @@
  */
 import { http, HttpResponse, type HttpHandler } from "msw";
 
+import { todayLocal } from "@/lib/format";
 import type {
   OnBoardOut,
+  OnBoardSettleOut,
   StockDepotOut,
   StockMovementKind,
   StockMovementOut,
@@ -415,12 +416,17 @@ function toOut(source: Db, m: Movement): StockMovementOut {
     status: m.status,
     occurred_at: m.occurred_at,
     created_at: m.created_at,
+    product_id: m.product_id,
     product_code: source.products.find((p) => p.id === m.product_id)?.code ?? "?",
     volume_l: m.volume_l,
+    depot_id: m.depot_id,
     depot_code: source.depots.find((d) => d.id === m.depot_id)?.code ?? null,
+    origin_depot_code: null,
+    truck_id: m.truck_id,
     truck_plate: truck?.plate ?? null,
     compartment_position: truck?.compartments.find((c) => c.id === m.compartment_id)?.position ?? null,
     to_truck_plate: source.trucks.find((t) => t.id === m.to_truck_id)?.plate ?? null,
+    to_compartment_position: null,
     station_code: m.station_code,
     trip_id: m.trip_id,
     event_id: m.event_id,
@@ -438,8 +444,10 @@ function lineOut(source: Db, line: Line): OnBoardOut {
     truck_plate: truck?.plate ?? "?",
     compartment_id: line.compartment_id,
     compartment_position: truck?.compartments.find((c) => c.id === line.compartment_id)?.position ?? 0,
+    product_id: line.product_id,
     product_code: source.products.find((p) => p.id === line.product_id)?.code ?? "?",
-    origin_depot_code: source.depots.find((d) => d.id === line.origin_depot_id)?.code ?? "?",
+    origin_depot_id: line.origin_depot_id,
+    origin_depot_code: source.depots.find((d) => d.id === line.origin_depot_id)?.code ?? null,
     volume_l: line.volume_l,
     since: line.since,
     trip_id: line.trip_id,
@@ -574,7 +582,7 @@ export function createStockMocks(
         actor_name: user.full_name,
       };
       s.movements.push(movement);
-      return HttpResponse.json({ movement_id: movement.id, variance_l: variance }, { status: 201 });
+      return HttpResponse.json({ movement_id: movement.id, variance_l: variance });
     }),
 
     http.post(`${API}/stock/receipts`, async ({ request }) => {
@@ -648,7 +656,7 @@ export function createStockMocks(
         actor_name: user.full_name,
       };
       s.movements.push(adjustment);
-      return HttpResponse.json(toOut(db, adjustment), { status: 201 });
+      return HttpResponse.json(toOut(db, adjustment));
     }),
 
     http.get(`${API}/stock/on-board`, ({ request }) => {
@@ -691,6 +699,13 @@ export function createStockMocks(
       const map = (body.to_compartments ?? {}) as Record<string, string>;
       const eventId = newId("ev");
       const created: string[] = [];
+      // Lignes soldées, avant transbordement (forme `OnBoardItemOut`).
+      const settled = lines.map((line) => ({
+        ...lineOut(db, line),
+        to_truck_id: outcome === "transfer" ? String(body.to_truck_id) : null,
+        to_compartment_id: outcome === "transfer" ? (map[line.compartment_id] ?? null) : null,
+        fate: null,
+      }));
       for (const line of lines) {
         if (outcome === "keep") {
           line.unsettled = false;
@@ -727,7 +742,27 @@ export function createStockMocks(
       }
       if (outcome !== "keep" && outcome !== "transfer")
         s.onBoard = s.onBoard.filter((line) => !lines.includes(line));
-      return HttpResponse.json({ movement_ids: created, event_id: eventId }, { status: 201 });
+      const out: OnBoardSettleOut = {
+        event: {
+          id: eventId,
+          day: todayLocal(),
+          type: "on_board_outcome",
+          type_label: "Issue du produit à bord",
+          action: outcome,
+          summary: `Issue du produit à bord : ${outcome}.`,
+          occurred_at: occurredAt,
+          created_at: nowIso(),
+          actor_id: user.id,
+          actor_name: user.full_name,
+          truck_plate: settled[0]?.truck_plate ?? null,
+          payload: {},
+        },
+        truck_id: truckId,
+        outcome: outcome as OnBoardSettleOut["outcome"],
+        movement_ids: created,
+        settled,
+      };
+      return HttpResponse.json(out);
     }),
   ];
   return { state, handlers };

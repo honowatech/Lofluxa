@@ -162,8 +162,8 @@ export const deliveriesTexts = {
       `Produit à bord non soldé : ${volume} dans ${n === 1 ? "1 compartiment" : `${n} compartiments`}. Choisissez son issue (RS-11) ; l'alerte demeure jusque-là (RS-12).`,
     kept: (volume: string) =>
       `${volume} restent à bord du camion (en transit) : livrables par une tournée suivante (RJ-03).`,
-    line: (position: number, product: string, volume: string, origin: string) =>
-      `C${position} ${product} ${volume} (origine ${origin})`,
+    line: (position: number, product: string, volume: string, origin: string | null) =>
+      `C${position} ${product} ${volume}${origin ? ` (origine ${origin})` : ""}`,
     settle: "Choisir l'issue",
     stockPage: "Voir dans Stocks",
   },

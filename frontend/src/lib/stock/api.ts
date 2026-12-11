@@ -1,16 +1,16 @@
 /**
- * Accès aux routes « stock dans le temps » et « produit à bord » (addendum V2, CONTRATS §9.2, lots V1 et V4).
+ * Accès aux routes « stock dans le temps » et « produit à bord » (addendum V2, lots V1 et V4).
  * Partagé par la page Stocks, le Suivi des livraisons et la Journée (alertes RS-12) : rien ici n'appartient à
- * un écran. Types : `@/lib/types` (temporaires, `v2.ts`, à remplacer par les types générés à l'intégration).
+ * un écran. Types : `@/lib/types` (`v2.ts`, alias des schémas générés).
  *
- *   GET  /stock/depots?at=                                 → Page[StockDepotOut]
+ *   GET  /stock/depots?at=                                 → Page[StockDepotOut] (couples ayant un mouvement)
  *   GET  /stock/movements?depot_id=&product_id=&truck_id=&kind=&from=&to= → Page[StockMovementOut]
  *   POST /stock/counts            {depot_id, product_id, movable_l, occurred_at?}   → {movement_id, variance_l}
  *   POST /stock/receipts          {depot_id, product_id, volume_l, expected_at}     → StockMovementOut (planned)
  *   POST /stock/receipts/{id}/confirm {volume_l, occurred_at}                       → StockMovementOut (done)
  *   POST /stock/movements/{id}/cancel {reason}                                      → StockMovementOut (adjustment)
  *   GET  /stock/on-board?at=&truck_id=&unsettled=          → Page[OnBoardOut]
- *   POST /trucks/{id}/on-board/settle {outcome, …}         → mouvements + événement `on_board_outcome`
+ *   POST /trucks/{id}/on-board/settle {outcome, …}         → OnBoardSettleOut (événement, mouvements, lignes soldées)
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 

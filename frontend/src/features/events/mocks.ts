@@ -210,6 +210,8 @@ export function samplePlan(day: IsoDate, refs: SampleRefs = DEFAULT_REFS): PlanO
     return {
       id: SAMPLE_TRIP_IDS[index],
       seq: index + 1,
+      loads_at_depot: true,
+      transfer_at_start: false,
       truck_id: uid("0007", index + 1),
       truck_plate: seed.plate,
       truck_size: "large",

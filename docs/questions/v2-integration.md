@@ -1,0 +1,19 @@
+# Questions et décisions de l'intégration V2 (11/12/2026)
+
+Branche `claude/tourneo-v2-integration`. Valeurs par défaut retenues en attendant la réponse du responsable.
+
+| Id | Question | Défaut retenu |
+|---|---|---|
+| V2I-1 | **Écoulement du produit à bord (RJ-03).** La spec dit qu'un camion qui commence la journée avec du produit en transit « peut » le livrer. Le moteur le peut, sans obligation : dans le scénario des pannes, le jour 4, la demande est servie par trois autres camions et le produit gardé reste à bord. Faut-il donner priorité à l'écoulement du produit à bord (le livrer d'abord, ou pénaliser un camion chargé laissé au repos) ? | Aucune priorité : le moteur choisit au coût. L'alerte « produit à bord non soldé » reste affichée tant qu'aucune issue n'est choisie. |
+| V2I-2 | **Tournée chargée en retard dans l'alerte de pénurie.** Une tournée pas encore chargée dont l'heure de chargement prévue est passée a encore son volume en cuve au moment d'un inventaire saisi plus tard. | Dans l'analyse de pénurie (RS-08), son chargement est projeté au plus tôt à l'heure du dernier inventaire. RM-08 V2 et le moteur gardent la projection à l'heure prévue. |
+| V2I-3 | **Bon de chargement sur une tournée sans chargement au dépôt** (transbordement, reprise après dépannage, produit gardé). | Refusé (409 `no_depot_loading`) : le produit est déjà à bord, un bon le ferait sortir une seconde fois du dépôt. La tournée passe « chargée » sans bon. |
+| V2I-4 | **Saisie de pénurie** : inventaire au registre seulement (choix du lot V2), ou saisie Supply complète ? | Saisie Supply complète (`record_depot_stock`) : ligne historisée de l'écran Disponibilité **et** inventaire au registre, comme une saisie à l'écran. |
+| V2I-5 | **Colonnes des tournées hors dépôt** : V3 et V4 avaient chacun leur migration. | Celles de V3 (`start_location` géographique, `loads_at_depot`, `transfer_at_start`, `on_board`) ; migration `v4_tournee_hors_depot` retirée, code des pannes aligné. Un transbordement porte `transfer_at_start` : sa durée (`transfer_time_min`) est désormais comptée, ce que V4 ne faisait pas. |
+
+## Questions des lots réglées par l'intégration
+
+- **V3-8** (double compte des tournées figées déjà chargées) : réglé, le moteur ne déduit plus une tournée
+  figée déjà chargée (`TripD.loaded`) ni une tournée sans chargement au dépôt.
+- **V3-10**, pont provisoire de `shortage.py` (lot V2), tolérances de `events/onboard.py` (lot V4) : retirés,
+  les modules V1 et V5 sont appelés directement.
+- **V4-3** : réponse apportée par la distinction de V3 (`loads_at_depot` / `transfer_at_start` / `on_board`).

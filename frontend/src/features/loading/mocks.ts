@@ -45,6 +45,8 @@ export function createLoadingMocks(day: IsoDate): LoadingMocks {
     ({
       id: id(seq),
       seq,
+      loads_at_depot: true,
+      transfer_at_start: false,
       truck_id: id(100 + seq),
       truck_plate: plate,
       driver_id: id(200 + seq),
@@ -132,6 +134,7 @@ export function createLoadingMocks(day: IsoDate): LoadingMocks {
     id: trip.id,
     plan_id: planId,
     plan_version: 1,
+    loads_at_depot: true,
     plan_label: null,
     plan_display_label: "Plan du jour — version 1",
     plan_is_current: true,

@@ -642,10 +642,10 @@ et sa confirmation, onglet **Suivi de la journée B**.
   captures citées n'ont pas été régénérées ; leurs libellés cités dans ce document n'ont pas changé, mais
   elles n'ont pas toutes été rouvertes une à une.
 
-## 8. Scénarios multi-jours (à compléter à l'intégration)
+## 8. Scénarios multi-jours
 
-Addendum V2, §6 (RJ-06). Section posée par le lot V5 ; la session d'intégration la complète une fois les
-lots V1 (stock) et V4 (pannes) branchés.
+Addendum V2, §6 (RJ-06). Section posée par le lot V5, complétée à l'intégration V2 du 11/12/2026 (lots V1
+à V6 branchés, branche `claude/tourneo-v2-integration`).
 
 ### 8.1 L'enchaîneur de journées
 
@@ -672,47 +672,79 @@ identique au scénario intégré) : jeu, premier jour, nombre de jours, mode de 
 `none`) et, jour par jour, les incidents. Liste des incidents et de leurs paramètres : en-tête de
 `run_days.py`.
 
-| Incident | Effet | État au 11/12/2026 |
-|---|---|---|
-| `truck_unavailable`, `driver_unavailable` | période d'indisponibilité RJ-02 (`POST /availability/periods`) | branché |
-| `postpone_orders` | report RM-15 de commandes du jour, reprises le lendemain | branché |
-| `shortage` | pénurie F6.3 déclarée par Supply, traitée par un report | branché (stock par jour) |
-| `breakdown` `reload_at_depot` | panne RP-01 (remplaçant éligible), indisponibilité jusqu'à la remise en service RP-06 | branché |
-| `breakdown` `transfer_on_site`, `repair_on_site`, `loss` | RP-02 à RP-04 | crochet V4 |
-| `skip_last_stop` | arrêt sauté, commandes reprises le lendemain | branché |
-| `count_variance` | inventaire avec écart RS-02 (`POST /stock/counts`) | crochet V1 |
-| `receipt` | réception prévue puis confirmée en retard RS-03 | crochet V1 |
-| `keep_on_board` | produit gardé à bord la nuit RS-11 | crochet V4 + V1 |
+| Incident | Effet |
+|---|---|
+| `truck_unavailable`, `driver_unavailable` | période d'indisponibilité RJ-02 (`POST /availability/periods`) |
+| `postpone_orders` | report RM-15 de commandes du jour, reprises le lendemain |
+| `shortage` | pénurie F6.3 déclarée par Supply (inventaire du déplaçable), traitée par un report |
+| `breakdown` `reload_at_depot` | panne RP-01 (remplaçant éligible) ; indisponibilité jusqu'à la remise en service RP-06 ; produit resté à bord en transit jusqu'à son issue (RS-12) |
+| `breakdown` `transfer_on_site` | RP-02 : camion de transbordement choisi par l'assistant (`GET /events/breakdown-options`), tournée sans passage au dépôt (pas de bon de chargement) |
+| `breakdown` `repair_on_site` | RP-03 : dépannage sur place (délai par défaut 90 min, `params.repair_delay_min`), la tournée reprend ; ni période ni remise en service |
+| `breakdown` `loss` | RP-04 : perte du produit à bord (motif par défaut, `params.loss_reason`), arrêts restants à replanifier |
+| `skip_last_stop` | arrêt sauté, commandes reprises le lendemain |
+| `count_variance` | inventaire avec écart RS-02 (`POST /stock/counts`), constaté à 05:05 |
+| `receipt` | réception prévue (RS-03) puis confirmée le soir avec retard |
+| `keep_on_board` | produit à bord non soldé gardé pour la nuit (RS-11), lu au soir du jour simulé |
 
-Un incident dont l'API n'est pas publiée (détection par `/openapi.json`) est **sauté avec un message**
-dans le rapport (« sauté — lot V1 (stock) non intégré »). L'invariant RS-06 (`stock.conservation_gap`,
-écart nul pour chaque produit) est vérifié après chaque étape de chaque journée ; tant que V1 n'a pas
-livré, la vérification est sautée avec le message « sautée : lot V1 (stock) non intégré ». En ligne de
-commande, le contrôle ouvre une session sur la base de l'API (même machine) ; `--no-conservation` le
-désactive.
+Une option de panne impossible (aucun camion de transbordement éligible…) est traitée par le
+rechargement au dépôt, et le rapport le dit. L'invariant RS-06 (`stock.conservation_gap`, écart nul pour
+chaque produit) est vérifié après chaque étape de chaque journée. En ligne de commande, le contrôle ouvre
+une session sur la base de l'API (même machine) ; `--no-conservation` le désactive.
 
-### 8.2 Ce que montre le scénario intégré (sans V1 ni V4)
+**Dates simulées.** Les jeux sont datés (12/01/2027 pour `demo_douala`). Les saisies du script sont donc
+datées au jour simulé, pas à l'heure réelle : stock du matin constaté à 05:00, pénurie 15 min avant la
+première arrivée au dépôt, produit à bord lu à 20:00. Une saisie datée de l'heure réelle précéderait les
+chargements des jours simulés, qui seraient déduits deux fois du déplaçable.
 
-- **Jour 1** : deux commandes reportées le matin ; un camion tombe en panne après son premier arrêt
-  (remplaçant, nouvelle version publiée) ; le dernier arrêt de la journée est sauté.
-- **Jour 2** : le camion en panne est **encore indisponible** (Disponibilité : « Panne : … (sans fin
-  connue) ») — la panne ne se limite plus au jour où elle survient (RP-06, RJ-02). Les deux reports et
-  l'arrêt sauté sont proposés « à replanifier » avec leur date d'origine (« Reportée », « Non servie »,
-  depuis le 12/01, 1 j) et repris sur le jour 2. Un chauffeur est en congé pour la journée. Pénurie de
-  gasoil après publication, traitée par un report : la commande reportée revient le jour 3.
-- **Jour 3** : le camion est remis en service le matin et de nouveau utilisé ; le chauffeur aussi.
+### 8.2 Ce que montre le scénario intégré (`trois_jours.yaml`)
 
-À l'écran (lot V6), les mêmes faits se lisent dans Disponibilité (période, motif, fin prévue), dans
-Commandes (à replanifier, date d'origine, ancienneté) et dans la Journée de chaque date.
+Relevé du 11/12/2026, base vide, API réelle (`TOURNEO_CELERY_ALWAYS_EAGER=true`) :
 
-### 8.3 À compléter à l'intégration
+```bash
+cd backend && uv run python ../scripts/demo/run_days.py --base-url http://localhost:8000
+```
 
-- Brancher et vérifier les crochets V1 (inventaire, réception, conservation RS-06 non plus sautée mais
-  respectée à chaque étape) et V4 (options RP-02 à RP-04 avec leurs champs `params`, remise en service
-  par `POST /trucks/{id}/repaired`, issue du produit à bord ; la période RP-06 ouverte par V4 lui-même).
-- Stock continu (RJ-01) : avec V1, le stock du jour ne se ressaisit plus chaque matin ; adapter l'étape
-  de préparation (aujourd'hui : stock du jeu saisi pour chaque jour non renseigné).
-- Scénarios de bout en bout : une panne par option (RP-01 à RP-04), produit gardé à bord puis livré le
-  lendemain (RJ-03), réception tardive, écart d'inventaire, avec RS-06 à chaque étape
-  (`tests/e2e/test_multi_jours_*.py`).
-- Pas-à-pas à l'écran et captures, une fois les écrans V6 en place.
+- **Jour 1** (12/01) : deux commandes reportées le matin ; CE-404-AD tombe en panne après son premier
+  arrêt (rechargement au dépôt sur un remplaçant, version 2 publiée) ; dernier arrêt sauté. 6 tournées,
+  84 000 L livrés. RS-06 respecté à chaque étape.
+- **Jour 2** (13/01) : CE-404-AD **encore indisponible** (« Panne … (sans fin connue) ») — la panne ne se
+  limite plus au jour où elle survient (RP-06, RJ-02). Les reports et l'arrêt sauté sont proposés « à
+  replanifier » avec leur date d'origine et repris. Un chauffeur en congé. Inventaire SUPER avec un écart
+  de −300 L (RS-02), alerte au tableau de bord si l'écart dépasse le seuil. Réception de gasoil prévue à
+  14:00, confirmée 90 min plus tard. Pénurie de gasoil après publication : le déplaçable tombe de 64 000 L
+  à 32 000 L pour 37 000 L encore à charger — une seule tournée est touchée (5 000 L manquants), traitée
+  par un report. 6 tournées, 93 740 L livrés. RS-06 respecté.
+- **Jour 3** (14/01) : CE-404-AD remis en service le matin et de nouveau utilisé ; le chauffeur aussi.
+  7 tournées, 122 260 L livrés, aucune non servie. RS-06 respecté.
+
+### 8.3 Scénario des pannes (quatre jours, `tests/e2e/test_multi_jours_pannes.py`)
+
+- **Jour 1** : panne de LT-403-AC, **transbordement sur place** (RP-02) vers CE-404-AD : mouvements
+  `transfer` compartiment par compartiment, tournée de remplacement partie du lieu de la panne, sans bon
+  de chargement, avec la durée de transbordement.
+- **Jour 2** : nouvelle panne, **perte** du produit à bord (RP-04) : mouvement `loss`, arrêts restants
+  à replanifier.
+- **Jour 3** : panne avec **rechargement au dépôt** (RP-01) ; le soir, le produit resté dans le camion en
+  panne est **gardé à bord** pour la nuit (RS-11).
+- **Jour 4** : le produit gardé est une donnée du moteur (RJ-03), qui peut le livrer sans y être obligé.
+  Dans ce relevé, la demande est servie par trois autres camions et le produit reste à bord (question
+  V2I-1).
+
+Chaque jour : RS-06 respecté après la préparation, le matin, la publication, l'exécution et le soir.
+
+### 8.4 À l'écran
+
+Les mêmes faits se lisent dans Disponibilité (périodes, motif, fin prévue ; stocks : déplaçable, en
+transit, réel, mouvements, inventaires, réceptions), dans l'assistant de panne (quatre options et leurs
+conséquences), dans l'issue du produit à bord, au tableau de bord (produit non soldé, écart d'inventaire,
+réception en retard), dans Commandes (à replanifier, date d'origine, ancienneté) et dans la Journée de
+chaque date. Captures (lot V6, faites sur doublures avant intégration) : `frontend/docs/captures/v6-*.png`.
+
+### 8.5 Limites connues
+
+- Le stock du jeu est **ressaisi chaque matin** par le script (« couples non renseignés » du jour) : c'est
+  un réapprovisionnement implicite, pas le stock continu de RJ-01. Pour une démonstration de stock
+  continu, saisir l'inventaire du premier jour seulement et passer par des réceptions.
+- Une tournée sans chargement au dépôt replanifiée (recontrôle, nouvelle version) ne garde que ses arrêts
+  à faire, recalculés depuis son point de départ (convention V4) ; pour une tournée RJ-03 en cours, les
+  heures prévues des arrêts restants peuvent donc être recalculées depuis la position du matin.

@@ -309,7 +309,7 @@ export const eventsTexts = {
       lon: "Longitude",
       invalid: "Coordonnées invalides (latitude −90 à 90, longitude −180 à 180).",
       used: (lat: string, lon: string) => `Lieu retenu : ${lat}, ${lon}`,
-      usedEstimated: (label: string) => `Lieu estimé : ${label}`,
+      usedEstimated: (label: string) => `Lieu retenu : ${label}`,
     },
     repairDelay: "Délai de dépannage estimé (RP-03)",
     repairDelayHint: "Minutes ; modifiable. Recalcule les horaires de l'option « dépannage ».",
@@ -326,20 +326,9 @@ export const eventsTexts = {
     available: "Possible",
     stops: (n: number) =>
       n === 0 ? "Aucun arrêt touché" : n === 1 ? "1 arrêt touché" : `${n} arrêts touchés`,
-    stopOutcome: {
-      replacement: "remplaçant",
-      same_trip: "même tournée",
-      remainder: "reliquat",
-    } as Record<string, string>,
     newArrival: (time: string) => `arrivée ${time}`,
     onBoard: "Produit à bord",
     onBoardNone: "Aucun produit à bord",
-    fate: {
-      stays: "reste en transit",
-      transferred: "transbordé",
-      delivered: "livré par la même tournée",
-      lost: "perdu",
-    } as Record<string, string>,
     candidates: (eligible: number, total: number) =>
       total === 0 ? "Pas de camion de remplacement" : `${eligible} camion(s) possible(s) sur ${total}`,
     violations: (n: number) => (n === 0 ? "Aucune violation" : n === 1 ? "1 violation" : `${n} violations`),

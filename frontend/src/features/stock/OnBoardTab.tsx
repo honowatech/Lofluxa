@@ -152,7 +152,7 @@ export function OnBoardTab({
                     <tr key={line.compartment_id}>
                       <td className={cn(td, "num")}>C{line.compartment_position}</td>
                       <td className={td}>{line.product_code}</td>
-                      <td className={cn(td, "num")}>{line.origin_depot_code}</td>
+                      <td className={cn(td, "num")}>{line.origin_depot_code ?? "—"}</td>
                       <td className={cn(td, "num text-right font-medium")}>{formatLiters(line.volume_l)}</td>
                       <td className={cn(td, "num text-xs text-muted-foreground")}>
                         {formatDateTime(line.since)}

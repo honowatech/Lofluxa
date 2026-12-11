@@ -1,29 +1,28 @@
 /**
- * Routes multi-jours de l'addendum V2 consommées par la Journée (CONTRATS §9.2, lot V5) :
- *   GET  /availability/periods?resource=truck|driver&from=&to=  → Page[AvailabilityPeriodOut] (RJ-02)
- *   GET  /orders/to-replan?day=                                  → Page[OrderOut + origin_day, age_days, reason] (RJ-04)
- *   POST /orders/replan {order_ids, day}                         → commandes reconfirmées sur `day`
+ * Routes multi-jours de l'addendum V2 consommées par la Journée (lot V5) :
+ *   GET  /availability/periods?resource=truck|driver&from=&to=  → Page[PeriodOut] (RJ-02 ; `from`, `to` : jours)
+ *   GET  /orders/to-replan?day=                                  → Page[OrderToReplanOut] (RJ-04)
+ *   POST /orders/replan {order_ids, day}                         → ReplanOut (résultat par commande)
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, fetchAll, type ApiError } from "@/lib/api";
-import { dayBoundsUtc } from "@/lib/format";
 import type {
   AvailabilityPeriodOut,
   IsoDate,
   OrderToReplanOut,
   OrdersReplanIn,
+  OrdersReplanOut,
   PeriodResource,
 } from "@/lib/types";
 
-/** Indisponibilités qui touchent le jour (début avant la fin du jour, fin ouverte ou après son début). */
+/** Indisponibilités qui recouvrent le jour (journée locale : le serveur prend des jours, bornes incluses). */
 export function usePeriods(resource: PeriodResource, day: IsoDate, enabled = true) {
-  const { from, to } = dayBoundsUtc(day);
   return useQuery<AvailabilityPeriodOut[], ApiError>({
     queryKey: ["/availability/periods", resource, day],
     enabled,
     queryFn: ({ signal }) =>
-      fetchAll<AvailabilityPeriodOut>("/availability/periods", { resource, from, to }, signal),
+      fetchAll<AvailabilityPeriodOut>("/availability/periods", { resource, from: day, to: day }, signal),
   });
 }
 
@@ -37,8 +36,8 @@ export function useToReplan(day: IsoDate, enabled = true) {
 
 export function useReplanOrders() {
   const client = useQueryClient();
-  return useMutation<unknown, ApiError, OrdersReplanIn>({
-    mutationFn: (body) => api<unknown>("/orders/replan", { method: "POST", body }),
+  return useMutation<OrdersReplanOut, ApiError, OrdersReplanIn>({
+    mutationFn: (body) => api<OrdersReplanOut>("/orders/replan", { method: "POST", body }),
     onSuccess: () =>
       Promise.all(
         [["/orders/to-replan"], ["/orders"], ["/availability/summary"], ["/dashboard"]].map((queryKey) =>

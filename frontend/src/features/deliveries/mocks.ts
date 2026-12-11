@@ -64,6 +64,8 @@ export function createDeliveryMocks(day: IsoDate): DeliveryMocks {
     ({
       id: id(seq),
       seq,
+      loads_at_depot: true,
+      transfer_at_start: false,
       // Camion du jeu commun quand il existe : le produit à bord (doublures de stock, V2) s'y rattache.
       truck_id: db.trucks.find((truck) => truck.plate === plate)?.id ?? id(100 + seq),
       truck_plate: plate,
@@ -118,6 +120,7 @@ export function createDeliveryMocks(day: IsoDate): DeliveryMocks {
     id: item.id,
     plan_id: planId,
     plan_version: 1,
+    loads_at_depot: true,
     plan_label: null,
     plan_display_label: "Plan du jour — version 1",
     plan_is_current: true,

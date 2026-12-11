@@ -133,18 +133,11 @@ function OptionCard({
             {option.affected_stops.map((stop) => (
               <li key={stop.stop_id} className="flex items-center gap-1.5 text-xs">
                 <span className="num w-4 text-right text-muted-foreground">{stop.seq}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  {stop.station_name ?? stop.station_code ?? EMPTY}
-                </span>
+                <span className="min-w-0 flex-1 truncate">{stop.station_code ?? EMPTY}</span>
                 <span className="num text-muted-foreground">
                   {formatLocalTime(stop.planned_arrival_at)}
-                  {stop.new_arrival_at ? ` → ${formatLocalTime(stop.new_arrival_at)}` : ""}
+                  {stop.simulated_arrival_at ? ` → ${formatLocalTime(stop.simulated_arrival_at)}` : ""}
                 </span>
-                {stop.outcome && (
-                  <span className="text-muted-foreground">
-                    · {t.stopOutcome[stop.outcome] ?? stop.outcome}
-                  </span>
-                )}
               </li>
             ))}
           </ul>
@@ -156,7 +149,7 @@ function OptionCard({
             : option.on_board
                 .map(
                   (line) =>
-                    `C${line.compartment_position} ${line.product_code} ${formatLiters(line.volume_l)} (${t.fate[line.fate] ?? line.fate})`,
+                    `C${line.compartment_position ?? "?"} ${line.product_code ?? EMPTY} ${formatLiters(line.volume_l)}${line.fate ? ` (${line.fate})` : ""}`,
                 )
                 .join(" · ")}
         </span>
@@ -250,8 +243,8 @@ export function BreakdownWizard({
 
   const sources: MapSource[] = (chosen?.on_board ?? []).map((line) => ({
     compartment_id: line.compartment_id,
-    compartment_position: line.compartment_position,
-    product_code: line.product_code,
+    compartment_position: line.compartment_position ?? 0,
+    product_code: line.product_code ?? "",
     volume_l: line.volume_l,
   }));
   const transferTruck = trucks.data?.find((truck) => truck.id === truckId) ?? null;
@@ -312,8 +305,9 @@ export function BreakdownWizard({
   };
 
   const stepName = STEPS[step];
+  // Lieu saisi (`gps`) : coordonnées ; estimé entre deux arrêts ou au dépôt : repère lisible du serveur.
   const locationText = options.data?.location
-    ? options.data.location.estimated && options.data.location.label
+    ? options.data.location.source !== "gps" && options.data.location.label
       ? t.location.usedEstimated(options.data.location.label)
       : t.location.used(
           formatNumber(options.data.location.lat, 4),
@@ -573,8 +567,10 @@ export function BreakdownWizard({
                             <span className="font-medium">
                               {t.candidateLine(
                                 candidate.plate,
-                                candidate.driver_name ?? null,
-                                candidate.compatible_compartments ?? null,
+                                candidate.suggested_driver_name ?? candidate.assigned_driver_name ?? null,
+                                option === "transfer_on_site"
+                                  ? Object.keys(candidate.compartment_map).length
+                                  : null,
                               )}
                             </span>
                             {!candidate.eligible && <Badge tone="warning">{t.ineligible}</Badge>}

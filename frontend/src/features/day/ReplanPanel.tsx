@@ -56,9 +56,18 @@ export function ReplanPanel({
     if (n === 0) return;
     if (!(await confirm({ title: t.confirmTitle, description: t.confirmBody(n, formatDate(day)) }))) return;
     try {
-      await replan.mutateAsync({ order_ids: visibleSelected, day });
+      const result = await replan.mutateAsync({ order_ids: visibleSelected, day });
       setSelected(new Set());
-      notify.success(t.done(n, formatDate(day)));
+      // Résultat par commande : une refusée n'empêche pas les autres (réponse 200).
+      if (result.failed > 0)
+        notify.warning(
+          t.partial(result.replanned, result.failed, formatDate(day)),
+          result.results
+            .map((item) => item.error?.message)
+            .filter(Boolean)
+            .join(" "),
+        );
+      else notify.success(t.done(result.replanned, formatDate(day)));
     } catch (error) {
       notify.apiError(error, t.failed);
     }
@@ -141,7 +150,7 @@ export function ReplanPanel({
                   <td className={cn(td, "num", order.age_days >= 2 && "font-medium text-warning")}>
                     {t.ageDays(order.age_days)}
                   </td>
-                  <td className={cn(td, "text-xs")}>{order.reason ?? ""}</td>
+                  <td className={cn(td, "text-xs")}>{order.reason_label}</td>
                   <td className={td}>
                     <StatusBadge kind="priority" value={order.priority} />
                   </td>

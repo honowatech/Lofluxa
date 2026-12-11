@@ -31,12 +31,12 @@ function PeriodList({ title, periods }: { title: string; periods: AvailabilityPe
         <ul className="mt-0.5 flex flex-col gap-0.5" aria-label={title}>
           {periods.map((period) => (
             <li key={period.id} className="text-xs" data-testid="period">
-              <span className="num font-medium">{period.resource_label}</span>
-              {period.reason && <span> — {period.reason}</span>}
+              <span className="num font-medium">{period.label}</span>
+              <span> — {period.reason ?? period.kind_label}</span>
               <span className="block text-muted-foreground">
                 {t.period(
-                  formatDateTime(period.start_at),
-                  period.end_at ? formatDateTime(period.end_at) : null,
+                  formatDateTime(period.starts_at),
+                  period.ends_at ? formatDateTime(period.ends_at) : null,
                 )}
               </span>
             </li>

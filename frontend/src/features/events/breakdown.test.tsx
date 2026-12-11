@@ -47,7 +47,7 @@ describe("Journal — panne à quatre options (RP-01 à RP-05)", () => {
       expect(within(options).getByRole("radio", { name: new RegExp(code) })).toBeEnabled();
     const reload = within(options).getByTestId("option-reload_at_depot");
     expect(reload).toHaveTextContent("2 arrêts touchés");
-    expect(reload).toHaveTextContent(/C1 SUPER 9.000 L \(reste en transit\)/);
+    expect(reload).toHaveTextContent(/C1 SUPER 9.000 L \(reste en transit sur le camion en panne/);
     expect(within(options).getByTestId("option-repair_on_site")).toHaveTextContent("RM-10");
     expect(within(dialog).getByTestId("breakdown-location")).toHaveTextContent(
       "Lieu retenu : 4,0500, 9,7000",
@@ -107,7 +107,7 @@ describe("Journal — panne à quatre options (RP-01 à RP-05)", () => {
       "la tournée n'est pas encore chargée",
     );
     expect(within(dialog).getByTestId("breakdown-location")).toHaveTextContent(
-      /Lieu estimé : Entre le dépôt et OLA Ndokoti/,
+      /Lieu retenu : position estimée entre le dépôt et OLA Ndokoti/,
     );
     expect(breakdown.state.optionQueries.at(-1)).toMatchObject({ lat: null, lon: null, occurred_at: null });
 

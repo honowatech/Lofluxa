@@ -104,6 +104,8 @@ function trip(
   return {
     id: `trip-${id}`,
     seq,
+    loads_at_depot: true,
+    transfer_at_start: false,
     truck_id: `truck-${id}`,
     truck_plate: plate,
     truck_size: "medium",

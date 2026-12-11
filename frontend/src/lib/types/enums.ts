@@ -3,14 +3,9 @@
  * listes déroulantes, filtres) sont contrôlées par `satisfies` : une valeur ajoutée ou retirée côté serveur
  * se voit à la compilation après régénération des types.
  */
-import type { Schema } from "./schemas";
+import { allOf, type Schema } from "./schemas";
 
-/** Vérifie qu'une liste contient TOUTES les valeurs de l'énumération (et seulement elles). */
-type Exhaustive<T extends string, L extends readonly T[]> = [T] extends [L[number]] ? L : never;
-const all =
-  <T extends string>() =>
-  <const L extends readonly T[]>(list: Exhaustive<T, L>) =>
-    list;
+const all = allOf;
 
 export type DepotOperator = Schema<"DepotOperator">;
 export const DEPOT_OPERATORS = all<DepotOperator>()(["scdp", "internal", "third_party"]);
@@ -80,7 +75,8 @@ export const UNSERVED_REASONS = [
 ] as const;
 export type UnservedReason = (typeof UNSERVED_REASONS)[number];
 
-export const EVENT_TYPES = [
+export type EventType = Schema<"EventType">;
+export const EVENT_TYPES = all<EventType>()([
   "truck_breakdown",
   "driver_unavailable",
   "product_shortage",
@@ -89,10 +85,9 @@ export const EVENT_TYPES = [
   "replan",
   "loading_recorded",
   "delivery_recorded",
-  // Addendum V2 (socle) : inventaire, réception, issue du produit à bord, remise en service.
+  // Addendum V2 : inventaire, réception, issue du produit à bord, remise en service.
   "stock_count",
   "stock_receipt",
   "on_board_outcome",
   "truck_repaired",
-] as const;
-export type EventType = (typeof EVENT_TYPES)[number];
+]);

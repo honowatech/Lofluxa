@@ -202,6 +202,8 @@ export const dayTexts = {
         `${n} commande${n > 1 ? "s" : ""} ser${n > 1 ? "ont" : "a"} reconfirmée${n > 1 ? "s" : ""} sur le ${day} et entrer${n > 1 ? "ont" : "a"} dans le prochain calcul du plan.`,
       done: (n: number, day: string) =>
         `${n} commande${n > 1 ? "s" : ""} reconfirmée${n > 1 ? "s" : ""} sur le ${day}.`,
+      partial: (done: number, failed: number, day: string) =>
+        `${done} commande${done > 1 ? "s" : ""} reconfirmée${done > 1 ? "s" : ""} sur le ${day}, ${failed} refusée${failed > 1 ? "s" : ""}.`,
       failed: "La reconfirmation a échoué",
       empty: "Aucune commande à replanifier.",
       pastDay: "Jour passé : la reconfirmation se fait sur aujourd'hui ou une date future.",

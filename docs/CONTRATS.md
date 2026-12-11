@@ -235,3 +235,21 @@ API (§9.2) : schémas nommés `StockDepotOut` (au lieu de `DepotStockOut`, déj
 `GET /stock/movements` : `depot_id` filtre le dépôt concerné **ou** d'origine, `truck_id` l'émetteur **ou** le
 receveur. `/availability/depot-stocks` : `PUT` accepte `occurred_at` par ligne ; `GET` donne les trois stocks à la
 fin du jour J.
+
+### 9.5 Arrêté à l'intégration V2 (11/12/2026)
+
+- **Tournées hors dépôt** : colonnes de V3 (`trips.start_location`, `loads_at_depot`, `transfer_at_start`,
+  `on_board` JSON). Lecture : `mapping.departure_to_domain` ; écriture : `mapping.apply_departure`,
+  `mapping.on_board_json`. Pour une tournée sans chargement au dépôt, le produit à bord au départ est
+  `on_board` ; à défaut, ses lignes de chargement (`trip_compartment_loads`, convention V4). Les copies de
+  version (`versions.py`) reprennent les quatre champs.
+- **API des tournées** (`TripOut` du plan) : `loads_at_depot`, `transfer_at_start`, `start_lat`, `start_lon`.
+  Vue chargement (`TripLoadingOut`) : `loads_at_depot`.
+- **Chargement** : `POST /trips/{id}/loading` sur une tournée sans chargement au dépôt → 409
+  `no_depot_loading` ; `PUT /trips/{id}/status` `loaded` accepté sans bon pour une telle tournée.
+- **Pénurie** (`POST /events/product-shortage`) : passe par `availability.service.record_depot_stock`
+  (saisie historisée + inventaire au registre), datée `occurred_at`.
+- **Tableau de bord** : alertes `stock_variance` et `receipt_overdue` (`stock.stock_alerts`) en plus de
+  `on_board_unsettled` (RS-12).
+- **Migrations** : une seule tête, `v2_fusion` (fusion de `v1_stock_mouvements`, `v3_tournees_hors_depot`,
+  `v5_periodes`).

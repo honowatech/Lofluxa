@@ -3897,42 +3897,6 @@ export interface components {
        */
       to_seq: number;
     };
-    /** OnBoardOut */
-    OnBoardOut: {
-      /**
-       * Truck Id
-       * Format: uuid
-       */
-      truck_id: string;
-      /** Truck Plate */
-      truck_plate: string;
-      /**
-       * Compartment Id
-       * Format: uuid
-       */
-      compartment_id: string;
-      /** Compartment Position */
-      compartment_position: number;
-      /**
-       * Product Id
-       * Format: uuid
-       */
-      product_id: string;
-      /** Product Code */
-      product_code: string;
-      /** Origin Depot Id */
-      origin_depot_id: string | null;
-      /** Origin Depot Code */
-      origin_depot_code: string | null;
-      /** Volume L */
-      volume_l: number;
-      /** Since */
-      since: string;
-      /** Trip Id */
-      trip_id: string | null;
-      /** Unsettled */
-      unsettled: boolean;
-    };
     /**
      * OnBoardItemOut
      * @description Produit en transit dans un compartiment (RS-10), et ce qu'il devient.
@@ -3981,6 +3945,42 @@ export interface components {
        * @description Ce que devient ce produit (phrase).
        */
       fate?: string | null;
+    };
+    /** OnBoardOut */
+    OnBoardOut: {
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      /** Truck Plate */
+      truck_plate: string;
+      /**
+       * Compartment Id
+       * Format: uuid
+       */
+      compartment_id: string;
+      /** Compartment Position */
+      compartment_position: number;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code: string;
+      /** Origin Depot Id */
+      origin_depot_id: string | null;
+      /** Origin Depot Code */
+      origin_depot_code: string | null;
+      /** Volume L */
+      volume_l: number;
+      /** Since */
+      since: string;
+      /** Trip Id */
+      trip_id: string | null;
+      /** Unsettled */
+      unsettled: boolean;
     };
     /**
      * OnBoardOutcome
@@ -6110,6 +6110,11 @@ export interface components {
      */
     TripLoadingOut: {
       /**
+       * Loads At Depot
+       * @default true
+       */
+      loads_at_depot: boolean;
+      /**
        * Id
        * Format: uuid
        */
@@ -6267,6 +6272,25 @@ export interface components {
        * @description Tous les compartiments du camion, vides compris, dans l'ordre des positions.
        */
       compartments?: components["schemas"]["TripCompartmentOut"][];
+      /**
+       * Loads At Depot
+       * @description Faux : ni attente ni chargement au dépôt (transbordement, reprise après dépannage, produit gardé à bord) ; `loads` décrit alors le produit déjà à bord au départ.
+       * @default true
+       */
+      loads_at_depot: boolean;
+      /**
+       * Transfer At Start
+       * @description La tournée commence par un transbordement (RP-02).
+       * @default false
+       */
+      transfer_at_start: boolean;
+      /**
+       * Start Lat
+       * @description Point de départ hors dépôt ; nul = le dépôt.
+       */
+      start_lat?: number | null;
+      /** Start Lon */
+      start_lon?: number | null;
     };
     /** TripRouteOut */
     TripRouteOut: {

@@ -1,10 +1,10 @@
 /**
- * Doublures MSW de la panne à quatre options et de la remise en service (CONTRATS §9.2, lot V4), d'après le
- * contrat — routes non livrées au moment du lot V6 :
- *   GET  /events/breakdown-options?trip_id=&occurred_at=&lat=&lon=   les quatre options et leurs conséquences
- *   POST /events/truck-breakdown  (avec `option`)                   déclaration ; sans `option`, la requête
- *                                                                   continue vers les doublures existantes (L10)
- *   POST /trucks/{id}/repaired    {occurred_at}                     remise en service (RP-06)
+ * Doublures MSW (mode `full` et tests) de la panne à quatre options et de la remise en service (lot V4), aux
+ * formes du back-end (types générés) :
+ *   GET  /events/breakdown-options?trip_id=&occurred_at=&lat=&lon=&repair_delay_min=   BreakdownOptionsOut
+ *   POST /events/truck-breakdown  (avec `option`)        EventResultOut ; sans `option`, la requête continue
+ *                                                        vers les doublures existantes (L10)
+ *   POST /trucks/{id}/repaired    {occurred_at?}         TruckRepairedOut (RP-06)
  * Les tournées sont celles du plan d'exemple du Journal (`samplePlan`) ; les camions candidats, ceux du jeu
  * commun (`src/mocks/db.ts`), pour que la correspondance de compartiments (RP-02) lise leurs vrais compartiments.
  */
@@ -12,14 +12,16 @@ import { http, HttpResponse, type HttpHandler } from "msw";
 
 import { todayLocal } from "@/lib/format";
 import type {
+  AffectedStopOut,
   BreakdownCandidateOut,
-  BreakdownOnBoardOut,
   BreakdownOption,
   BreakdownOptionOut,
   BreakdownOptionsOut,
-  BreakdownStopOut,
   IsoDate,
-  Violation,
+  LocationOut,
+  OnBoardItemOut,
+  Schema,
+  TruckRepairedOut,
 } from "@/lib/types";
 import { db } from "@/mocks/db";
 import {
@@ -36,6 +38,28 @@ import type { EventResultOut, PlanOut, TripOut } from "./api";
 import { samplePlan } from "./mocks";
 
 const MINUTE = 60_000;
+
+type RuleIssue = Schema<"RuleIssueOut">;
+
+/** Libellés et devenir du produit à bord par option (`app/events/breakdown.py`). */
+const LABELS: Record<BreakdownOption, string> = {
+  reload_at_depot: "Rechargement au dépôt",
+  transfer_on_site: "Transbordement sur place",
+  repair_on_site: "Dépannage sur place",
+  loss: "Perte",
+};
+const RULE_CODES: Record<BreakdownOption, string> = {
+  reload_at_depot: "RP-01",
+  transfer_on_site: "RP-02",
+  repair_on_site: "RP-03",
+  loss: "RP-04",
+};
+const FATES: Record<BreakdownOption, string> = {
+  reload_at_depot: "reste en transit sur le camion en panne jusqu'à son issue (RS-12)",
+  transfer_on_site: "transbordé sur le camion de remplacement",
+  repair_on_site: "reste à bord et sera livré",
+  loss: "déclaré perdu",
+};
 
 export interface BreakdownMockState {
   day: IsoDate;
@@ -56,58 +80,93 @@ function candidates(option: BreakdownOption): BreakdownCandidateOut[] {
   const big = truck("LT 519 CD");
   const medium = truck("LT 266 JK");
   const broken = truck("LT 357 NP");
+  const candidate = (
+    t: (typeof db.trucks)[number],
+    driver: string | null,
+    reasons: BreakdownCandidateOut["reasons"] = [],
+  ): BreakdownCandidateOut => ({
+    truck_id: t.id,
+    plate: t.plate,
+    size: t.size,
+    total_capacity_l: t.total_capacity_l,
+    assigned_driver_name: driver,
+    other_trip_seqs: [],
+    eligible: reasons.length === 0,
+    reasons,
+    suggested_driver_name: driver,
+    driver_required: false,
+    arrival_at: null,
+    busy_until: null,
+    // Correspondance proposée par le serveur : laissée vide ici (l'écran calcule la sienne).
+    compartment_map: {},
+    transferable_l: option === "transfer_on_site" ? t.total_capacity_l : 0,
+  });
   const list: BreakdownCandidateOut[] = [];
-  if (big)
-    list.push({
-      truck_id: big.id,
-      plate: big.plate,
-      eligible: true,
-      reasons: [],
-      driver_name: "Samuel Eto Nkoulou",
-      eta_at: null,
-      compatible_compartments: option === "transfer_on_site" ? big.compartments.length : null,
-    });
-  if (medium)
-    list.push({
-      truck_id: medium.id,
-      plate: medium.plate,
-      eligible: true,
-      reasons: [],
-      driver_name: "Pierre Ngando",
-      eta_at: null,
-      compatible_compartments: option === "transfer_on_site" ? medium.compartments.length : null,
-    });
+  if (big) list.push(candidate(big, "Samuel Eto Nkoulou"));
+  if (medium) list.push(candidate(medium, "Pierre Ngando"));
   if (broken)
-    list.push({
-      truck_id: broken.id,
-      plate: broken.plate,
-      eligible: false,
-      reasons: [{ rule_code: "RM-04", message: "Camion en panne jusqu'à sa remise en service (RP-06)." }],
-      driver_name: null,
-      eta_at: null,
-      compatible_compartments: null,
-    });
+    list.push(
+      candidate(broken, null, [
+        { rule_code: "RM-04", message: "Camion en panne jusqu'à sa remise en service (RP-06)." },
+      ]),
+    );
   return list;
 }
 
 /** Produit à bord de la tournée : volumes des arrêts non livrés, un compartiment par produit. */
-function onBoardOf(
-  trip: TripOut,
-): { compartment_id: string; position: number; product_code: string; volume_l: number }[] {
+function onBoardOf(trip: TripOut): {
+  compartment_id: string;
+  position: number;
+  product_id: string;
+  product_code: string;
+  volume_l: number;
+}[] {
   if (!["loaded", "in_progress"].includes(trip.status)) return [];
-  const byProduct = new Map<string, number>();
+  const byProduct = new Map<string, { product_id: string; volume_l: number }>();
   for (const stop of trip.stops.filter((s) => s.status === "pending")) {
     for (const line of stop.deliveries ?? []) {
       const code = line.product_code ?? "?";
-      byProduct.set(code, (byProduct.get(code) ?? 0) + line.planned_l);
+      const entry = byProduct.get(code) ?? { product_id: line.product_id, volume_l: 0 };
+      entry.volume_l += line.planned_l;
+      byProduct.set(code, entry);
     }
   }
-  return [...byProduct.entries()].map(([product_code, volume_l], index) => ({
+  return [...byProduct.entries()].map(([product_code, entry], index) => ({
     compartment_id: `${trip.id}-c${index + 1}`,
     position: index + 1,
+    product_id: entry.product_id,
     product_code,
-    volume_l,
+    volume_l: entry.volume_l,
   }));
+}
+
+/** Résumé de la tournée en tête de l'assistant (`TripBriefOut`). */
+function tripBrief(state: BreakdownMockState, trip: TripOut): BreakdownOptionsOut["trip"] {
+  const count = (status: string) => trip.stops.filter((stop) => stop.status === status).length;
+  const pending = trip.stops.filter((stop) => stop.status === "pending");
+  return {
+    trip_id: trip.id,
+    source_trip_id: trip.id,
+    plan_id: state.plan.id,
+    plan_version: state.plan.version,
+    plan_status: state.plan.status,
+    seq: trip.seq,
+    status: trip.status,
+    truck_id: trip.truck_id,
+    truck_plate: trip.truck_plate ?? null,
+    driver_id: trip.driver_id ?? null,
+    driver_name: trip.driver_name ?? null,
+    depot_id: trip.depot_id,
+    depot_code: trip.depot_code ?? null,
+    pending_stops: pending.length,
+    delivered_stops: count("delivered"),
+    skipped_stops: count("skipped"),
+    pending_l: pending.reduce((sum, stop) => sum + stop.planned_l, 0),
+    pending_station_codes: pending.map((stop) => stop.station_code ?? "?"),
+    can_replace_truck: true,
+    can_replace_driver: true,
+    blocked_reason: null,
+  };
 }
 
 export function breakdownOptions(
@@ -122,35 +181,41 @@ export function breakdownOptions(
   const repairDelay = Number(query.repair_delay_min ?? 120);
   const lat = query.lat ? Number(query.lat) : null;
   const lon = query.lon ? Number(query.lon) : null;
-  const stops = (outcome: BreakdownStopOut["outcome"], delayMin: number | null): BreakdownStopOut[] =>
+  const stops = (delayMin: number | null): AffectedStopOut[] =>
     pending.map((stop) => ({
       stop_id: stop.id,
       seq: stop.seq,
+      station_id: stop.station_id,
       station_code: stop.station_code ?? null,
-      station_name: stop.station_name ?? null,
-      product_code: stop.deliveries?.[0]?.product_code ?? null,
       planned_l: stop.planned_l,
       planned_arrival_at: stop.planned_arrival_at ?? null,
-      new_arrival_at: delayMin === null ? null : shift(stop.planned_arrival_at, delayMin),
-      outcome,
+      simulated_arrival_at: delayMin === null ? null : shift(stop.planned_arrival_at, delayMin),
     }));
-  const fate = (value: BreakdownOnBoardOut["fate"]): BreakdownOnBoardOut[] =>
+  const onBoard = (value: BreakdownOption | null): OnBoardItemOut[] =>
     loaded.map((line) => ({
+      truck_id: trip.truck_id,
+      truck_plate: trip.truck_plate ?? null,
       compartment_id: line.compartment_id,
       compartment_position: line.position,
+      product_id: line.product_id,
       product_code: line.product_code,
+      origin_depot_id: trip.depot_id,
       volume_l: line.volume_l,
-      fate: value,
+      since: trip.actual_depart_at ?? trip.planned_depart_at ?? null,
+      trip_id: trip.id,
+      unsettled: false,
+      fate: value ? FATES[value] : null,
     }));
   const lastStop = pending[pending.length - 1];
-  const late = (minutes: number, severity: Violation["severity"]): Violation[] =>
+  const late = (minutes: number, severity: RuleIssue["severity"]): RuleIssue[] =>
     lastStop
       ? [
           {
             rule_code: "RM-10",
             severity,
             message: `${lastStop.station_name ?? "Station"} : arrivée ${minutes} min après la fermeture.`,
-            stop_id: lastStop.id,
+            trip_id: trip.id,
+            trip_seq: trip.seq,
           },
         ]
       : [];
@@ -160,35 +225,45 @@ export function breakdownOptions(
 
   const option = (
     value: BreakdownOption,
-    patch: Omit<BreakdownOptionOut, "option" | "available" | "reason_unavailable"> & {
+    patch: Omit<BreakdownOptionOut, "option" | "rule_code" | "label" | "available" | "reason_unavailable"> & {
       reason?: string | null;
     },
   ): BreakdownOptionOut => {
     const reason = state.unavailable[value] ?? patch.reason ?? null;
     const { reason: _ignored, ...rest } = patch;
-    return { option: value, available: reason === null, reason_unavailable: reason, ...rest };
+    return {
+      option: value,
+      rule_code: RULE_CODES[value],
+      label: LABELS[value],
+      available: reason === null,
+      reason_unavailable: reason,
+      ...rest,
+    };
   };
 
+  const location: LocationOut =
+    lat !== null && lon !== null
+      ? { lat, lon, source: "gps", label: "coordonnées GPS saisies" }
+      : {
+          lat: 4.0469,
+          lon: 9.7058,
+          source: "estimated",
+          label:
+            pending.length > 0
+              ? `position estimée entre le dépôt et ${pending[0].station_name ?? "le prochain arrêt"}`
+              : "position estimée",
+        };
+
   return {
-    trip_id: trip.id,
-    occurred_at: query.occurred_at ?? null,
-    location:
-      lat !== null && lon !== null
-        ? { lat, lon, estimated: false, label: null }
-        : {
-            lat: 4.0469,
-            lon: 9.7058,
-            estimated: true,
-            label:
-              pending.length > 0
-                ? `Entre le dépôt et ${pending[0].station_name ?? "le prochain arrêt"} (position estimée)`
-                : "Position estimée",
-          },
+    trip: tripBrief(state, trip),
+    occurred_at: query.occurred_at ?? new Date().toISOString(),
+    location,
+    on_board: onBoard(null),
     options: [
       option("reload_at_depot", {
         replacement_truck_candidates: candidates("reload_at_depot"),
-        affected_stops: stops("replacement", 95),
-        on_board: fate("stays"),
+        affected_stops: stops(95),
+        on_board: onBoard("reload_at_depot"),
         violations: late(10, "warning"),
         summary:
           `${pending.length} arrêt(s) passent sur une tournée de remplacement qui recharge au dépôt (RM-19). ${
@@ -200,23 +275,23 @@ export function breakdownOptions(
       option("transfer_on_site", {
         reason: noProduct,
         replacement_truck_candidates: candidates("transfer_on_site"),
-        affected_stops: stops("replacement", 70),
-        on_board: fate("transferred"),
+        affected_stops: stops(70),
+        on_board: onBoard("transfer_on_site"),
         violations: [],
         summary: `Un camion de remplacement vient au lieu de la panne, reçoit les ${volume} L à bord (transbordement, 45 min) puis livre les ${pending.length} arrêt(s) restants sans passer au dépôt.`,
       }),
       option("repair_on_site", {
         replacement_truck_candidates: [],
-        affected_stops: stops("same_trip", repairDelay),
-        on_board: fate("delivered"),
+        affected_stops: stops(repairDelay),
+        on_board: onBoard("repair_on_site"),
         violations: late(repairDelay - 60, repairDelay > 150 ? "blocking" : "warning"),
         summary: `${plate} est réparé sur place (${repairDelay} min) ; la même tournée reprend, horaires décalés et recontrôlés (RM-10, RM-11).`,
       }),
       option("loss", {
         reason: noProduct,
         replacement_truck_candidates: [],
-        affected_stops: stops("remainder", null),
-        on_board: fate("lost"),
+        affected_stops: stops(null),
+        on_board: onBoard("loss"),
         violations: [],
         summary: `Les ${volume} L à bord sont déclarés perdus ; les ${pending.length} arrêt(s) non livrés repassent « confirmée » (reliquat à replanifier).`,
       }),
@@ -321,8 +396,12 @@ export function createBreakdownMocks(day: IsoDate = todayLocal()) {
         transferred_stop_ids: option === "repair_on_site" || option === "loss" ? [] : pending,
         kept_stop_ids: option === "repair_on_site" ? pending : [],
         other_impacted_trips: [],
+        option,
+        on_board: [],
+        movement_ids: [],
+        released_order_ids: [],
       };
-      return HttpResponse.json(result, { status: 201 });
+      return HttpResponse.json(result);
     }),
 
     http.post(`${API}/trucks/:id/repaired`, async ({ request, params }) => {
@@ -335,7 +414,27 @@ export function createBreakdownMocks(day: IsoDate = todayLocal()) {
         return errorResponse(409, "truck_not_broken", "Ce camion n'est pas déclaré en panne.");
       state.repairs.push({ truck_id: truck.id, body });
       truck.status = "available";
-      return HttpResponse.json({ ...truck, repaired_at: body.occurred_at ?? new Date().toISOString() });
+      const repairedAt = typeof body.occurred_at === "string" ? body.occurred_at : new Date().toISOString();
+      const out: TruckRepairedOut = {
+        event: {
+          id: `event-repaired-${state.repairs.length}`,
+          day: state.day,
+          type: "truck_repaired",
+          type_label: "Remise en service d'un camion",
+          summary: `${truck.plate} remis en service.`,
+          occurred_at: repairedAt,
+          created_at: new Date().toISOString(),
+          actor_name: user.full_name,
+          truck_plate: truck.plate,
+          payload: {},
+        },
+        truck_id: truck.id,
+        truck_plate: truck.plate,
+        repaired_at: repairedAt,
+        broken_since: null,
+        period_closed: true,
+      };
+      return HttpResponse.json(out);
     }),
   ];
   return { state, handlers };
