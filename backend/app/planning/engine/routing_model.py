@@ -20,7 +20,6 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from app.planning.domain import DAY_S, DepotD, TruckD
 from app.planning.engine import objective
-from app.planning.engine.compartments import product_capacity_l, total_capacity_l
 from app.planning.engine.context import Candidate, Context
 
 # Garde-fou de la première solution : PATH_CHEAPEST_ARC explore en profondeur et peut s'enliser quand
@@ -48,6 +47,14 @@ class VehicleSlot:
     truck: TruckD
     depot: DepotD
     rank: int  # rang chronologique parmi les tournées du camion à ce dépôt (0 = la première)
+    # Produit à bord que ce véhicule peut livrer (RJ-03) : (produit, litres).
+    carried: tuple[tuple[str, float], ...] = ()
+    # Faux : véhicule « produit à bord seul » — ni attente ni chargement au dépôt, hors RM-14.
+    loads: bool = True
+
+    @property
+    def carried_volumes(self) -> dict[str, float]:
+        return dict(self.carried)
 
 
 @dataclass(slots=True)
@@ -81,10 +88,34 @@ def build_slots(ctx: Context, slot_caps: dict[str, int] | None = None) -> list[V
             count = ctx.free_loadings(truck.id, depot.id)
             if cap is not None:
                 count = min(count, cap)
+            # RJ-03 : un camion qui a du produit à bord reçoit, en tête de journée, un véhicule
+            # « produit à bord seul » (rang 0 : ni attente ni chargement, hors RM-14) ; le véhicule
+            # de chargement suivant peut aussi livrer ce qui reste à bord (chargement complémentaire).
+            carried = tuple(sorted(ctx.first_trip_volumes(truck.id).items()))
+            shift = 1 if carried else 0
             # Indices décroissants dans le temps : les heuristiques remplissent d'abord la dernière
             # tournée de la journée, qui n'est contrainte par aucune tournée suivante.
-            slots.extend(VehicleSlot(truck, depot, rank) for rank in range(count - 1, -1, -1))
+            slots.extend(
+                VehicleSlot(truck, depot, rank + shift, carried if rank == 0 else ())
+                for rank in range(count - 1, -1, -1)
+            )
+            if carried:
+                slots.append(VehicleSlot(truck, depot, 0, carried, loads=False))
     return slots
+
+
+def slot_on_board(ctx: Context, slot: VehicleSlot) -> list:
+    """Produit à bord au départ du véhicule, compartiment par compartiment (vide sans produit à bord)."""
+    return ctx.carried.get(slot.truck.id, []) if slot.carried else []
+
+
+def slot_capacity_l(ctx: Context, slot: VehicleSlot, product_id: str | None) -> float:
+    """Capacité d'un véhicule pour un produit (`None` : tous produits) ; le véhicule « produit à bord
+    seul » ne livre que ce qui est à bord."""
+    carried = slot.carried_volumes
+    if not slot.loads:
+        return sum(carried.values()) if product_id is None else carried.get(product_id, 0.0)
+    return ctx.slot_capacity_l(slot.truck.id, product_id, carried)
 
 
 class _CompartmentCheck(pywrapcp.PyConstraint):
@@ -116,7 +147,8 @@ class _CompartmentCheck(pywrapcp.PyConstraint):
                     volumes = per_vehicle.setdefault(vehicle, {})
                     volumes[product_id] = volumes.get(product_id, 0.0) + volume
         for vehicle, volumes in per_vehicle.items():
-            if not self._ctx.fits(self._slots[vehicle].truck, volumes):
+            slot = self._slots[vehicle]
+            if not self._ctx.fits_trip(slot.truck.id, volumes, slot_on_board(self._ctx, slot)):
                 self._solver.Fail()
 
 
@@ -214,18 +246,32 @@ class _Model:
 
         cost_cb = routing.RegisterTransitMatrix(cost_m)
         time_cb = routing.RegisterTransitMatrix(time_m)
+        # Véhicule « produit à bord seul » (RJ-03) : ni attente ni chargement au départ.
+        time_free_cb = time_cb
+        if any(not slot.loads for slot in slots):
+            time_free_m = [
+                [value - (wait_load[a] if a < nd <= b else 0) for b, value in enumerate(row)]
+                for a, row in enumerate(time_m)
+            ]
+            time_free_cb = routing.RegisterTransitMatrix(time_free_m)
         work_cb = routing.RegisterTransitMatrix(work_m)
         routing.SetArcCostEvaluatorOfAllVehicles(cost_cb)
         routing.SetFixedCostOfAllVehicles(objective.vehicle_fixed_cost(params))
 
         # ------------------------------------------------------------------ temps
         horizon = DAY_S + params.max_service_s
-        routing.AddDimension(time_cb, horizon, horizon, False, "time")
+        routing.AddDimensionWithVehicleTransits(
+            [time_cb if slot.loads else time_free_cb for slot in slots], horizon, horizon, False, "time"
+        )
         time_dim = routing.GetDimensionOrDie("time")
         self.time_dim = time_dim
         for i, candidate in enumerate(candidates):
             _restrict(time_dim.CumulVar(manager.NodeToIndex(nd + i)), candidate.windows)
         for v, slot in enumerate(slots):
+            if not slot.loads:  # déjà chargé : départ dès le début de journée, sans horaires du dépôt
+                time_dim.CumulVar(routing.Start(v)).SetRange(params.day_start_s, horizon)
+                time_dim.SetSpanUpperBoundForVehicle(params.max_service_s, v)
+                continue
             _restrict(time_dim.CumulVar(routing.Start(v)), ctx.depot_start_windows(slot.depot.id))
             # RM-11 : retour − départ ≤ durée max ; l'attente et le chargement précèdent le départ.
             time_dim.SetSpanUpperBoundForVehicle(params.max_service_s + wait_load[starts[v]], v)
@@ -236,21 +282,18 @@ class _Model:
         # ------------------------------------------------------------------ volumes
         products = sorted({c.order.product_id for c in candidates})
         liters = [int(math.ceil(c.volume_l - 1e-9)) for c in candidates]
-        margin = ctx.margin_pct
         self.volume_dims = {}
         for product_id in products:
             demand = [0] * nd + [
                 liters[i] if c.order.product_id == product_id else 0 for i, c in enumerate(candidates)
             ]
             callback = routing.RegisterUnaryTransitVector(demand)
-            capacities = [
-                int(math.floor(product_capacity_l(s.truck, product_id, margin) + 1e-9)) for s in slots
-            ]
+            capacities = [int(math.floor(slot_capacity_l(ctx, s, product_id) + 1e-9)) for s in slots]
             name = f"volume_{product_id}"
             routing.AddDimensionWithVehicleCapacity(callback, 0, capacities, True, name)
             self.volume_dims[product_id] = routing.GetDimensionOrDie(name)
         callback = routing.RegisterUnaryTransitVector([0] * nd + liters)
-        capacities = [int(math.floor(total_capacity_l(s.truck, margin) + 1e-9)) for s in slots]
+        capacities = [int(math.floor(slot_capacity_l(ctx, s, None) + 1e-9)) for s in slots]
         routing.AddDimensionWithVehicleCapacity(callback, 0, capacities, True, "volume_total")
 
         # ------------------------------------------------------------------ commandes
@@ -262,10 +305,12 @@ class _Model:
                 for v, slot in enumerate(slots)
                 if slot.truck.id in candidate.truck_ids
                 and (candidate.order.id, slot.truck.id) not in excluded
-                and product_capacity_l(slot.truck, candidate.order.product_id, margin) + 1e-6
-                >= candidate.volume_l
+                and slot_capacity_l(ctx, slot, candidate.order.product_id) + 1e-6 >= candidate.volume_l
                 and slot.truck.size.rank <= station.max_truck_size.rank  # RM-09
-                and ctx.stock_left(slot.depot.id, candidate.order.product_id) + 1e-6 >= candidate.volume_l
+                and ctx.stock_left(slot.depot.id, candidate.order.product_id)
+                + slot.carried_volumes.get(candidate.order.product_id, 0.0)
+                + 1e-6
+                >= candidate.volume_l
             ]
             if len(allowed) < len(slots):
                 routing.VehicleVar(index).SetValues([-1, *allowed])  # −1 : commande non servie
@@ -293,6 +338,26 @@ class _Model:
                     for v in group:
                         for w in other:
                             solver.Add(routing.ActiveVehicleVar(v) + routing.ActiveVehicleVar(w) <= 1)
+            # RJ-03 : le produit à bord n'est livré qu'une fois, par le véhicule « à bord seul » et/ou
+            # par le premier véhicule de chargement ; ce dernier charge le reste dans ses compartiments vides.
+            for group in per_depot.values():
+                pair = [v for v in group if slots[v].carried]
+                if len(pair) < 2:
+                    continue
+                carried = slots[pair[0]].carried_volumes
+                for product_id in products:
+                    dimension = self.volume_dims[product_id]
+                    cap = slot_capacity_l(ctx, slots[next(v for v in pair if slots[v].loads)], product_id)
+                    solver.Add(
+                        solver.Sum([dimension.CumulVar(routing.End(v)) for v in pair])
+                        <= int(math.floor(max(cap, carried.get(product_id, 0.0)) + 1e-9))
+                    )
+                loading = next(v for v in pair if slots[v].loads)
+                total = routing.GetDimensionOrDie("volume_total")
+                solver.Add(
+                    solver.Sum([total.CumulVar(routing.End(v)) for v in pair])
+                    <= int(math.floor(slot_capacity_l(ctx, slots[loading], None) + 1e-9))
+                )
             # RM-11 : cumul journalier du camion (donc de son chauffeur), tournées figées déduites.
             budget = max(0, params.max_service_s - ctx.locked_duration_s(truck_id))
             if len(vehicles) > 1:
@@ -320,10 +385,18 @@ class _Model:
                 if demand <= stock or not vehicles:
                     continue  # contrainte inactive : inutile de l'ajouter
                 dimension = self.volume_dims[product_id]
-                solver.Add(
-                    solver.Sum([dimension.CumulVar(routing.End(v)) for v in vehicles])
-                    <= int(math.floor(stock + 1e-9))
-                )
+                # Volume chargé au dépôt : le produit à bord n'en sort pas (RJ-03, RS-09). Les véhicules
+                # qui portent le produit à bord d'un même camion le partagent.
+                drawn = [dimension.CumulVar(routing.End(v)) for v in vehicles if not slots[v].carried]
+                shared: dict[str, list[int]] = {}
+                for v in vehicles:
+                    if slots[v].carried:
+                        shared.setdefault(slots[v].truck.id, []).append(v)
+                for group in shared.values():
+                    carried = int(math.floor(slots[group[0]].carried_volumes.get(product_id, 0.0) + 1e-9))
+                    cumul = solver.Sum([dimension.CumulVar(routing.End(v)) for v in group])
+                    drawn.append(solver.Max(cumul - carried, 0) if carried > 0 else cumul)
+                solver.Add(solver.Sum(drawn) <= int(math.floor(stock + 1e-9)))
 
         # ------------------------------------------------------------------ compartiments exacts
         self.compartment_check = False

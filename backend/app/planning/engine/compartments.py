@@ -6,6 +6,8 @@ manuelle (recalcul du plan de chargement après déplacement d'un arrêt).
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from app.planning.domain import CompartmentD, CompartmentLoadD, TruckD
 
 # Tolérance numérique sur les volumes (litres) : absorbe les erreurs d'arrondi des flottants.
@@ -65,6 +67,72 @@ def assign_compartments(
     ]
     loads.sort(key=lambda load: (positions[load.compartment_id], load.compartment_id))
     return loads
+
+
+# --------------------------------------------------------------------------- produit à bord (RJ-03)
+
+
+def on_board_volumes(on_board: list[CompartmentLoadD]) -> dict[str, float]:
+    """Volumes à bord par produit."""
+    totals: dict[str, float] = {}
+    for line in on_board:
+        if line.planned_l > EPSILON_L:
+            totals[line.product_id] = totals.get(line.product_id, 0.0) + line.planned_l
+    return totals
+
+
+def free_truck(truck: TruckD, on_board: list[CompartmentLoadD]) -> TruckD:
+    """Le camion réduit à ses compartiments vides : un compartiment qui porte du produit à bord est
+    plein (RJ-03) et ne reçoit pas de chargement complémentaire."""
+    occupied = {line.compartment_id for line in on_board if line.planned_l > EPSILON_L}
+    if not occupied:
+        return truck
+    return replace(truck, compartments=tuple(c for c in truck.compartments if c.id not in occupied))
+
+
+def loaded_volumes(
+    volumes_by_product: dict[str, float], on_board: list[CompartmentLoadD]
+) -> dict[str, float]:
+    """Volumes à charger au dépôt : livraisons au-delà du produit déjà à bord, par produit."""
+    carried = on_board_volumes(on_board)
+    loaded = {p: v - carried.get(p, 0.0) for p, v in volumes_by_product.items()}
+    return {p: v for p, v in loaded.items() if v > EPSILON_L}
+
+
+def complementary_loads(
+    truck: TruckD,
+    volumes_by_product: dict[str, float],
+    on_board: list[CompartmentLoadD],
+    safety_margin_pct: float,
+) -> list[CompartmentLoadD] | None:
+    """Plan de chargement au dépôt d'une tournée qui part avec du produit à bord (RJ-03).
+
+    Les livraisons sont servies d'abord par le produit à bord ; le reste est chargé dans les seuls
+    compartiments vides (RM-05/06/07 : un compartiment à bord ne reçoit pas d'autre produit). Sans
+    produit à bord : `assign_compartments`. Renvoie une liste vide s'il n'y a rien à charger, `None`
+    si le complément ne tient pas dans les compartiments vides."""
+    if not on_board:
+        return assign_compartments(truck, volumes_by_product, safety_margin_pct)
+    return assign_compartments(
+        free_truck(truck, on_board), loaded_volumes(volumes_by_product, on_board), safety_margin_pct
+    )
+
+
+def remaining_on_board(
+    on_board: list[CompartmentLoadD], volumes_by_product: dict[str, float]
+) -> list[CompartmentLoadD]:
+    """Produit encore à bord après les livraisons d'une tournée (servies d'abord par le produit à bord).
+
+    Par produit, les compartiments les moins remplis sont vidés en premier (ils libèrent le plus de
+    compartiments) ; ordre stable par position d'origine."""
+    need = {p: v for p, v in volumes_by_product.items() if v > EPSILON_L}
+    left = [CompartmentLoadD(x.compartment_id, x.product_id, x.planned_l) for x in on_board]
+    for line in sorted(left, key=lambda x: (x.planned_l, x.compartment_id)):
+        taken = min(line.planned_l, need.get(line.product_id, 0.0))
+        if taken > EPSILON_L:
+            line.planned_l = round(line.planned_l - taken, 3)
+            need[line.product_id] -= taken
+    return [x for x in left if x.planned_l > EPSILON_L]
 
 
 def _greedy(

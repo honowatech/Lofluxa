@@ -238,8 +238,9 @@ def assign_loads(trips: list[TripD], problem: PlanningProblem) -> list[Violation
         if not volumes:
             trip.loads = []
             continue
-        loads = compartments.assign_compartments(
-            problem.truck(trip.truck_id), volumes, problem.params.compartment_safety_margin_pct
+        # Produit déjà à bord (RJ-03, RP-02, RP-03) : seul le complément est chargé, compartiments vides.
+        loads = compartments.complementary_loads(
+            problem.truck(trip.truck_id), volumes, trip.on_board, problem.params.compartment_safety_margin_pct
         )
         if loads is None:
             trip.loads = []

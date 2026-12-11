@@ -24,7 +24,7 @@ from sqlalchemy.orm import selectinload
 from app.availability import service as availability_service
 from app.core.config import get_config
 from app.core.enums import PlanKind, PlanStatus, StopStatus
-from app.core.geo import latlon
+from app.core.geo import latlon, point
 from app.core.time import hm_to_seconds, opening_windows, seconds_to_utc, utc_to_seconds
 from app.orders.models import Order
 from app.planning.distance_cache import DbDistanceCache
@@ -48,6 +48,7 @@ from app.planning.domain import (
 from app.planning.engine import distance_matrix
 from app.planning.models import Plan, Stop, StopDelivery, Trip, TripCompartmentLoad
 from app.referentials.models import Depot, Driver, Product, Station, Truck
+from app.stock import service as stock_service
 
 # --------------------------------------------------------------------------- temps (RM-20)
 
@@ -199,7 +200,51 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         loads=loads,
         locked=row.locked,
         ref=str(row.id),
+        **departure_to_domain(row),
     )
+
+
+# --------------------------------------------------------------------------- départ et produit à bord (V2)
+
+
+def departure_to_domain(row: Trip) -> dict:
+    """Champs « addendum V2 » d'une tournée persistée : point de départ hors dépôt, chargement au
+    dépôt, transbordement au départ, produit déjà à bord (RP-02, RP-03, RJ-03)."""
+    return {
+        "start_location": latlon(row.start_location),
+        "loads_at_depot": row.loads_at_depot is not False,
+        "transfer_at_start": bool(row.transfer_at_start),
+        "on_board": [
+            CompartmentLoadD(
+                compartment_id=str(x["compartment_id"]),
+                product_id=str(x["product_id"]),
+                planned_l=float(x["planned_l"]),
+            )
+            for x in row.on_board or []
+        ],
+    }
+
+
+def _on_board_json(trip: TripD) -> list[dict] | None:
+    if not trip.on_board:
+        return None
+    return [
+        {"compartment_id": x.compartment_id, "product_id": x.product_id, "planned_l": round(x.planned_l, 2)}
+        for x in trip.on_board
+    ]
+
+
+def apply_departure(row: Trip, trip: TripD) -> None:
+    """Reporte sur la tournée persistée ses champs « addendum V2 », seulement s'ils changent (audit)."""
+    if latlon(row.start_location) != trip.start_location:
+        row.start_location = None if trip.start_location is None else point(*trip.start_location)
+    if row.loads_at_depot is not trip.loads_at_depot:
+        row.loads_at_depot = trip.loads_at_depot
+    if row.transfer_at_start is not trip.transfer_at_start:
+        row.transfer_at_start = trip.transfer_at_start
+    wanted = _on_board_json(trip)
+    if (row.on_board or None) != wanted:
+        row.on_board = wanted
 
 
 # --------------------------------------------------------------------------- domaine → base
@@ -218,6 +263,10 @@ def new_trip_row(trip: TripD, day: date, tz_name: str, *, seq: int | None = None
         distance_m=int(trip.distance_m),
         duration_s=int(trip.duration_s),
         locked=trip.locked,
+        start_location=None if trip.start_location is None else point(*trip.start_location),
+        loads_at_depot=trip.loads_at_depot,
+        transfer_at_start=trip.transfer_at_start,
+        on_board=_on_board_json(trip),
     )
     for index, stop in enumerate(trip.stops, start=1):
         stop_row = Stop(
@@ -260,6 +309,7 @@ def apply_trip_schedule(row: Trip, trip: TripD, day: date, tz_name: str) -> None
     row.planned_return_at = to_utc(day, trip.return_s, tz_name)
     row.distance_m = int(trip.distance_m)
     row.duration_s = int(trip.duration_s)
+    apply_departure(row, trip)
     stops_by_id = {str(s.id): s for s in row.stops}
     for stop in trip.stops:
         stop_row = stops_by_id[stop.ref]
@@ -355,8 +405,9 @@ class ForeignTrips:
     dans la durée de service des chauffeurs (RM-11). Vues du moteur et des règles, ce sont des
     tournées figées d'un autre plan : présentes pour les cumuls, jamais réécrites, jamais
     rattachées au plan courant. Elles sont transmises sans livraisons ni plan de chargement : leurs
-    volumes sont déjà retirés du stock dépôt (`committed_depot_volumes`) et du reliquat des
-    commandes (`planned_elsewhere`)."""
+    volumes sont déjà retirés du stock dépôt (déplaçable projeté V2, `projected_depot_stocks` ; à
+    défaut `committed_depot_volumes`) et du reliquat des commandes (`planned_elsewhere`) — jamais
+    une seconde fois par le moteur ou les règles."""
 
     trips: list[TripD] = field(default_factory=list)
     labels: dict[int, str] = field(default_factory=dict)  # seq réservé → « 2 du plan publié (version 3) »
@@ -413,6 +464,10 @@ async def foreign_trips(
                 ],
                 locked=True,
                 ref=str(row.id),
+                # Une tournée sans chargement ne compte pas dans RM-14 ; son départ fixe ses horaires.
+                start_location=latlon(row.start_location),
+                loads_at_depot=row.loads_at_depot is not False,
+                transfer_at_start=bool(row.transfer_at_start),
             )
         )
     return found
@@ -502,19 +557,33 @@ async def assemble_problem(
         for driver in (await session.execute(select(Driver).where(Driver.id.in_(missing_drivers)))).scalars():
             driver_rows[driver.id] = (driver, True)
     driver_by_truck = {str(truck_id): str(driver_id) for driver_id, truck_id in resources.assignments.items()}
-    current = await availability_service.current_depot_stocks(session, day)
-    stocks = {(str(depot), str(product)): float(row.available_l) for (depot, product), row in current.items()}
+    products = list(products)
+    depots_d = sorted((depot_to_domain(d, day) for d in depots), key=lambda d: d.code)
+    stocks: dict[tuple[str, str], float] | None = None
+    on_board: dict[str, list[CompartmentLoadD]] = {}
+    positions: dict[str, tuple[float, float]] = {}
     if net_of_published:
-        # Stock restant = stock saisi − volumes des autres plans publiés du jour (RM-08).
-        committed = await committed_depot_volumes(session, day, exclude_root_id=exclude_root_id)
-        for key, volume in committed.items():
-            if key in stocks:
-                stocks[key] = max(stocks[key] - volume, 0.0)
+        # Addendum V2 (RS-09) : déplaçable projeté, qui tient déjà compte des chargements prévus des
+        # autres plans publiés — rien n'est plus déduit ici (ni par le moteur pour leurs tournées).
+        stocks = await projected_depot_stocks(
+            session, day, params, depots_d, [str(p.id) for p in products], exclude_root_id=exclude_root_id
+        )
+        on_board, positions = await on_board_inputs(session, day, params)
+    if stocks is None:
+        # Module de stock V1 non livré, ou rejeu : stock saisi du jour (comportement MVP).
+        current = await availability_service.current_depot_stocks(session, day)
+        stocks = {(str(d), str(p)): float(row.available_l) for (d, p), row in current.items()}
+        if net_of_published:
+            # Stock restant = stock saisi − volumes des autres plans publiés du jour (RM-08).
+            committed = await committed_depot_volumes(session, day, exclude_root_id=exclude_root_id)
+            for key, volume in committed.items():
+                if key in stocks:
+                    stocks[key] = max(stocks[key] - volume, 0.0)
 
     return PlanningProblem(
         day=day,
         products=sorted((product_to_domain(p) for p in products), key=lambda p: p.code),
-        depots=sorted((depot_to_domain(d, day) for d in depots), key=lambda d: d.code),
+        depots=depots_d,
         stations=sorted((station_to_domain(s, day) for s in stations), key=lambda s: s.code),
         trucks=sorted((truck_to_domain(t, ok) for t, ok in truck_rows.values()), key=lambda t: t.plate),
         drivers=sorted(
@@ -522,19 +591,133 @@ async def assemble_problem(
         ),
         orders=[order_to_domain(o, requested.get(o.id)) for o in sorted(orders, key=lambda o: str(o.id))],
         depot_stocks=stocks,
+        on_board=on_board,
+        truck_positions=positions,
         driver_by_truck=driver_by_truck,
         params=params,
     )
+
+
+# --------------------------------------------------------------------------- stock (addendum V2)
+
+
+async def lineage_plan_ids(session: AsyncSession, root_id: uuid.UUID | None) -> set[uuid.UUID]:
+    """Identifiants des versions d'une lignée (vide sans lignée : nouveau calcul)."""
+    if root_id is None:
+        return set()
+    rows = await session.execute(select(Plan.id).where(func.coalesce(Plan.root_plan_id, Plan.id) == root_id))
+    return set(rows.scalars()) | {root_id}
+
+
+def first_loading_departure_s(depot: DepotD, params: Params) -> int | None:
+    """Départ du premier chargement possible du jour au dépôt : première ouverture à partir du début de
+    journée, plus attente et chargement. `None` si le dépôt est fermé ce jour-là."""
+    day_start = params.day_start_s
+    for start, end in sorted(depot.windows):
+        if end >= day_start:
+            wait = depot.avg_wait_min if depot.avg_wait_min is not None else params.default_depot_wait_min
+            return max(start, day_start) + (wait + params.depot_loading_time_min) * 60
+    return None
+
+
+async def projected_depot_stocks(
+    session: AsyncSession,
+    day: date,
+    params: Params,
+    depots: list[DepotD],
+    product_ids: list[str],
+    *,
+    exclude_root_id: uuid.UUID | None = None,
+) -> dict[tuple[str, str], float] | None:
+    """Déplaçable projeté disponible pour le plan, par (dépôt, produit) (RS-07, RS-09) :
+    `stock.projected_movable(..., exclude_plan_ids={lignée du plan})` au départ du premier chargement
+    possible du jour. Prudence : on retient le plus petit de cette valeur et de celle de la fin du jour
+    (chargements des autres plans plus tard dans la journée ; réception qui arrive après le premier
+    chargement) — question V3-1. Couple absent = stock non renseigné (avertissement RM-08).
+
+    `None` tant que le module de stock (lot V1) n'est pas livré : l'appelant garde le calcul MVP."""
+    lineage = await lineage_plan_ids(session, exclude_root_id)
+    tz_name = params.timezone
+    stocks: dict[tuple[str, str], float] = {}
+    try:
+        for depot in depots:
+            first = first_loading_departure_s(depot, params)
+            moments = [to_utc(day, DAY_S, tz_name)]
+            if first is not None:
+                moments.insert(0, to_utc(day, first, tz_name))
+            for product_id in product_ids:
+                values = [
+                    await stock_service.projected_movable(
+                        session,
+                        uuid.UUID(depot.id),
+                        uuid.UUID(product_id),
+                        at,
+                        exclude_plan_ids=set(lineage),
+                    )
+                    for at in moments
+                ]
+                known = [float(v) for v in values if v is not None]
+                if known:
+                    stocks[(depot.id, product_id)] = max(0.0, min(known))
+    except NotImplementedError:
+        return None
+    return stocks
+
+
+async def on_board_inputs(
+    session: AsyncSession, day: date, params: Params
+) -> tuple[dict[str, list[CompartmentLoadD]], dict[str, tuple[float, float]]]:
+    """Produit à bord en début de journée, par camion (RJ-03), et position connue de chaque camion
+    concerné : le dépôt de la dernière tournée qui a porté le produit (le camion y est rentré), à
+    défaut son dépôt d'origine (« dépôt de rattachement », question V3-2). Vide tant que le module de
+    stock (lot V1) n'est pas livré."""
+    try:
+        lines = await stock_service.on_board(session, to_utc(day, params.day_start_s, params.timezone))
+    except NotImplementedError:
+        return {}, {}
+    if not lines:
+        return {}, {}
+    trip_ids = {line.trip_id for line in lines if line.trip_id is not None}
+    trip_depots: dict[uuid.UUID, uuid.UUID] = {}
+    if trip_ids:
+        rows = await session.execute(select(Trip.id, Trip.depot_id).where(Trip.id.in_(trip_ids)))
+        trip_depots = dict(rows.all())
+    depot_of: dict[str, uuid.UUID] = {}
+    on_board: dict[str, list[CompartmentLoadD]] = {}
+    for line in sorted(lines, key=lambda x: (str(x.truck_id), str(x.compartment_id))):
+        if line.volume_l is None or line.volume_l <= 0:
+            continue
+        truck_id = str(line.truck_id)
+        on_board.setdefault(truck_id, []).append(
+            CompartmentLoadD(str(line.compartment_id), str(line.product_id), float(line.volume_l))
+        )
+        depot_id = trip_depots.get(line.trip_id) if line.trip_id is not None else None
+        depot_of.setdefault(truck_id, depot_id or line.origin_depot_id)
+    locations = dict(
+        (
+            await session.execute(
+                select(Depot.id, Depot.location).where(Depot.id.in_(set(depot_of.values())))
+            )
+        ).all()
+    )
+    positions = {
+        truck_id: latlon(locations[depot_id])
+        for truck_id, depot_id in depot_of.items()
+        if locations.get(depot_id) is not None
+    }
+    return on_board, positions
 
 
 # --------------------------------------------------------------------------- matrice
 
 
 async def build_plan_matrix(session: AsyncSession, problem: PlanningProblem) -> Matrix:
-    """Matrice entre tous les nœuds du problème (dépôts + stations), avec le cache en base.
+    """Matrice entre tous les nœuds du problème (dépôts, stations, positions connues des camions hors
+    dépôt — RJ-03), avec le cache en base.
 
     L'appel au moteur est déporté dans un fil d'exécution : il peut interroger OSRM (HTTP bloquant)."""
     nodes = [(d.id, d.lat, d.lon) for d in problem.depots] + [(s.id, s.lat, s.lon) for s in problem.stations]
+    nodes += distance_matrix.position_nodes(problem)
     cache = DbDistanceCache()
     await cache.preload(session, [distance_matrix.coord_hash(lat, lon) for _, lat, lon in nodes])
     matrix = await asyncio.to_thread(

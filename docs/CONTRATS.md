@@ -20,9 +20,10 @@ Structures pures : `Params`, `ProductD`, `CompartmentD`, `TruckD`, `DriverD`, `D
 
 ## 2. Horaires — `backend/app/planning/timing.py` (socle, livré)
 
-`schedule_trip(trip, problem, matrix, *, start_s=None) -> TripD` recalcule en place distances et heures d'une
-tournée à partir de sa séquence d'arrêts. **Le moteur et l'édition manuelle passent tous deux par cette
-fonction** : mêmes heures pour une même séquence. Aides : `stop_windows`, `lateness_s`.
+`schedule_trip(trip, problem, matrix, *, start_s=None, transfer=None) -> TripD` recalcule en place distances et
+heures d'une tournée à partir de sa séquence d'arrêts. **Le moteur, l'édition manuelle et les pannes (V4) passent
+tous par cette fonction** : mêmes heures pour une même séquence. Aides : `stop_windows`, `lateness_s` ; addendum
+V2 (§9.1) : `leg`, `location_node_id`, `departure_point`.
 
 ## 3. Règles — `backend/app/planning/violations/` (lot L1)
 
@@ -113,6 +114,31 @@ Posé par la session principale le 11/12/2026 ; aucun lot V ne modifie cette sec
   - `PlanningProblem.on_board: {truck_id: [CompartmentLoadD]}` et `truck_positions: {truck_id: (lat, lon)}`.
   Chronologie d'une tournée hors dépôt : `start_s` = arrivée au point de départ ; `depart_s` = `start_s`
   (+ `transfer_time_min` si transbordement) ; RM-11 compte toujours `return_s − depart_s`.
+- Horaires hors dépôt (lot V3, `app/planning/timing.py`) :
+  - transbordement : champ `TripD.transfer_at_start: bool = False` (**ajout au domaine**, lot V3) ; le paramètre
+    `transfer` de `schedule_trip` le pose (`True` / `False`), `None` le garde — un recalcul (édition, contrôle)
+    conserve ainsi le transbordement sans le redemander ;
+  - `loads_at_depot = False` : `start_s` = présence au point de départ (`start_location`, ou le dépôt), jamais
+    avant le début de journée ; ni attente, ni chargement, ni horaires du dépôt ;
+  - `loads_at_depot = True` avec `start_location` (RJ-03, camion loin du dépôt) : `start_s` = départ du point,
+    trajet d'approche jusqu'au dépôt (compté dans `distance_m`), attente de l'ouverture, attente + chargement,
+    `depart_s` ; l'horaire du dépôt s'applique à l'arrivée au dépôt (question V3-4) ;
+  - retour toujours au dépôt de la tournée (`depot_id`) ;
+  - tronçon depuis un point : `leg(problem, matrix, origin, dest_id) -> (m, s)` cherche le nœud
+    `location_node_id(lat, lon)` (`"pos:lat,lon"`, 5 décimales) dans la matrice, sinon repli haversine
+    (`haversine_factor`, `default_avg_speed_kmh`), comme `build_matrix` sans OSRM. `distance_matrix.problem_nodes`
+    et `mapping.build_plan_matrix` ajoutent ces nœuds (`position_nodes` : `truck_positions` et départs des
+    tournées figées).
+- Produit à bord (lot V3, `app/planning/engine/compartments.py`, fonctions pures) : `complementary_loads(truck,
+  volumes, on_board, margin)` (plan de chargement du complément, compartiments vides seulement ; sans produit à
+  bord = `assign_compartments`), `remaining_on_board(on_board, volumes)`, `free_truck`, `loaded_volumes`,
+  `on_board_volumes`. `checking.assign_loads` (recalcul d'un plan) passe par `complementary_loads`.
+- Persistance (migration `v3_tournees_hors_depot`, `down_revision = "l4_depot_stock_effacable"`) : colonnes
+  `trips.start_location` (geography Point, NULL = dépôt), `loads_at_depot` (défaut vrai), `transfer_at_start`
+  (défaut faux), `on_board` (JSONB `[{compartment_id, product_id, planned_l}]`). Lues par
+  `mapping.trip_to_domain` / `foreign_trips`, écrites par `new_trip_row` / `apply_trip_schedule`
+  (`mapping.apply_departure`). Le plan de chargement `trip_compartment_loads` ne contient que le chargement au
+  dépôt (jamais le produit déjà à bord).
 - Module `app/stock/service.py` : gabarits (lot V1) — `record_movement`, `record_count`, `depot_stock`,
   `depot_stocks`, `projected_movable` (**fonction unique** de RM-08 V2, de l'alerte de pénurie et du moteur),
   `on_board`, `settle_on_board`, `conservation_gap` ; structures `DepotStockView`, `OnBoardLine`, `MovementIn`.
@@ -145,6 +171,12 @@ Alertes nouvelles (Journée, tableau de bord, cloche) : `on_board_unsettled` (RS
   bon (un mouvement par ligne, volume observé) ; livraison d'un arrêt → `kind=delivery`. **Appels posés par V1.**
 - `app/planning/mapping.py` (lot V3) remplit `depot_stocks` avec `projected_movable(..., exclude_plan_ids=lignée)`
   à l'heure de départ du premier chargement possible du jour, et `on_board` / `truck_positions` avec `on_board`.
+  Livré : `projected_depot_stocks` retient, par prudence, le plus petit des déplaçables projetés au départ du
+  premier chargement possible et à minuit (question V3-1) ; `on_board_inputs` lit le produit à bord au début de
+  journée et place le camion au dépôt de la dernière tournée qui l'a porté (V3-2). Le déplaçable projeté tenant
+  compte des autres plans publiés, plus rien n'en est déduit (ni `committed_depot_volumes`, ni le moteur pour les
+  tournées `seq` > 9000, transmises sans livraisons). Repli MVP tant que les gabarits V1 lèvent
+  `NotImplementedError`, et pour un rejeu (`net_of_published=False`).
 - RM-08 V2 (`rules.py`, lot V2) ne compte que les livraisons des tournées dont le chargement n'est pas fait ;
   RM-05/06/07 comptent `loads` + `on_board`.
 - Alerte de pénurie (`app/events/shortage.py`, lot V2) : même calcul via `projected_movable`.

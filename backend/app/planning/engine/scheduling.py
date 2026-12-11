@@ -10,9 +10,17 @@ from __future__ import annotations
 from dataclasses import replace
 
 from app.core.enums import UnservedReason
-from app.planning.domain import PlanningProblem, TripD
+from app.planning.domain import DAY_S, PlanningProblem, TripD
+from app.planning.engine.compartments import remaining_on_board
 from app.planning.engine.context import Context
-from app.planning.timing import lateness_s, schedule_trip, stop_windows
+from app.planning.timing import (
+    departure_point,
+    lateness_s,
+    leg,
+    location_node_id,
+    schedule_trip,
+    stop_windows,
+)
 
 
 def trip_problem(ctx: Context, trip: TripD) -> PlanningProblem:
@@ -32,13 +40,54 @@ def _in_windows(value: int, windows) -> bool:
     return any(start <= value <= end for start, end in windows)
 
 
-def _waiting_s(ctx: Context, trip: TripD) -> int:
+def _waiting_s(ctx: Context, problem: PlanningProblem, trip: TripD) -> int:
     """Attente cumulée devant les stations (arrivée avant l'ouverture)."""
-    total, clock, previous = 0, trip.depart_s, trip.depot_id
+    total, clock, previous = 0, trip.depart_s, departure_point(trip)
     for stop in trip.stops:
-        total += stop.arrival_s - (clock + ctx.matrix.duration(previous, stop.station_id))
+        total += stop.arrival_s - (clock + leg(problem, ctx.matrix, previous, stop.station_id)[1])
         clock, previous = stop.departure_s, stop.station_id
     return total
+
+
+def start_windows(ctx: Context, trip: TripD) -> list[tuple[int, int]]:
+    """Créneaux admissibles de `start_s` : horaires du dépôt pour une tournée qui y arrive pour charger
+    (MVP) ; à partir du début de journée sinon (départ hors dépôt ou sans chargement)."""
+    if trip.loads_at_depot and trip.start_location is None:
+        return ctx.depot_start_windows(trip.depot_id)
+    return [(ctx.params.day_start_s, DAY_S + ctx.params.max_service_s)]
+
+
+def prepare_day(ctx: Context, trips: list[TripD]) -> list[TripD]:
+    """Produit à bord, point de départ et plan de chargement des tournées calculées d'un camion, dans
+    l'ordre chronologique (RJ-03). Renvoie les tournées dont le complément ne tient pas dans les
+    compartiments vides.
+
+    La première tournée part avec tout le produit à bord du camion, depuis sa position connue ; chaque
+    tournée suivante part avec ce que la précédente n'a pas livré. Une tournée entièrement servie par le
+    produit à bord ne charge pas (`loads_at_depot = False`, ni attente ni chargement au dépôt) ; sinon
+    elle charge le complément dans les compartiments vides. Sans produit à bord : comportement MVP."""
+    failures: list[TripD] = []
+    if not trips:
+        return failures
+    truck_id = trips[0].truck_id
+    on_board = list(ctx.carried.get(truck_id, [])) if truck_id in ctx.delivers_on_board else []
+    position = ctx.problem.truck_positions.get(truck_id)
+    for index, trip in enumerate(trips):
+        trip.on_board = on_board
+        trip.loads = []
+        loads = ctx.trip_loads(trip)
+        if loads is None:
+            failures.append(trip)
+            loads = []
+        trip.loads = loads
+        trip.loads_at_depot = not on_board or bool(loads)
+        trip.start_location = None
+        if index == 0 and position is not None and truck_id in ctx.delivers_on_board:
+            depot = ctx.depots[trip.depot_id]
+            if location_node_id(*position) != location_node_id(depot.lat, depot.lon):
+                trip.start_location = (float(position[0]), float(position[1]))
+        on_board = remaining_on_board(on_board, trip.volumes_by_product()) if on_board else []
+    return failures
 
 
 def _shift_to_next_window(problem: PlanningProblem, trip: TripD, tolerance_s: int) -> int | None:
@@ -68,10 +117,10 @@ def schedule_packed(ctx: Context, trip: TripD, min_start_s: int) -> TripD:
         if shift is None:
             break
         schedule_trip(trip, problem, matrix, start_s=trip.start_s + shift)
-    waiting = _waiting_s(ctx, trip)
+    waiting = _waiting_s(ctx, problem, trip)
     if waiting <= 0:
         return trip
-    depot_windows = ctx.depot_start_windows(trip.depot_id)
+    depot_windows = start_windows(ctx, trip)
     target_return = trip.return_s
     low, high = trip.start_s, trip.start_s + waiting
     while low < high:
@@ -87,8 +136,13 @@ def schedule_packed(ctx: Context, trip: TripD, min_start_s: int) -> TripD:
 
 def trip_issue(ctx: Context, trip: TripD) -> tuple[UnservedReason, int | None] | None:
     """Contrôle d'une tournée planifiée : `None` si faisable, sinon (raison, indice de l'arrêt fautif)."""
-    if not _in_windows(trip.start_s, ctx.depot_start_windows(trip.depot_id)):
+    if not _in_windows(trip.start_s, start_windows(ctx, trip)):
         return UnservedReason.TIME_WINDOW, None
+    if trip.loads_at_depot and trip.start_location is not None:
+        # Départ hors dépôt puis chargement : c'est l'arrivée au dépôt qui doit tomber dans ses horaires.
+        at_depot = trip.depart_s - ctx.wait_load_s(trip.depot_id)
+        if not _in_windows(at_depot, ctx.depot_start_windows(trip.depot_id)):
+            return UnservedReason.TIME_WINDOW, None
     problem = trip_problem(ctx, trip)
     for index, stop in enumerate(trip.stops):
         if lateness_s(stop.arrival_s, stop_windows(problem, stop)) > 0:
@@ -109,6 +163,8 @@ def schedule_truck_day(ctx: Context, trips: list[TripD]) -> list[tuple[TripD, Un
     issues: list[tuple[TripD, UnservedReason, int | None]] = []
     if not trips:
         return issues
+    for trip in prepare_day(ctx, trips):
+        issues.append((trip, UnservedReason.COMPARTMENT, None))
     locked = sorted(ctx.busy_trips(trips[0].truck_id), key=lambda t: t.start_s)
     min_start = ctx.params.day_start_s
     for trip in trips:

@@ -24,6 +24,7 @@ from app.planning.domain import (
     TruckD,
 )
 from app.planning.engine.distance_matrix import build_matrix, problem_nodes
+from app.planning.timing import leg
 
 H = 3600
 DAY = date(2027, 1, 12)
@@ -190,6 +191,7 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
     loadings: dict[tuple[str, str], int] = {}
     by_truck: dict[str, list] = {}
     by_driver: dict[str, list] = {}
+    errors += _check_on_board_chain(problem, result)
     for trip in result.trips:
         label = f"tournée {trip.seq}"
         is_locked = id(trip) in locked_ids
@@ -202,11 +204,14 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
             errors.append(f"{label} sans arrêt")
         by_truck.setdefault(trip.truck_id, []).append(trip)
         by_driver.setdefault(trip.driver_id, []).append(trip)
-        loadings[(trip.truck_id, trip.depot_id)] = loadings.get((trip.truck_id, trip.depot_id), 0) + 1
+        # RM-14 : une tournée sans chargement au dépôt (RJ-03, RP-02, RP-03) ne compte pas.
+        if trip.loads_at_depot:
+            loadings[(trip.truck_id, trip.depot_id)] = loadings.get((trip.truck_id, trip.depot_id), 0) + 1
+        # RM-08 : seul le volume chargé au dépôt en sort, pas le produit déjà à bord (RS-09).
+        carried = _volumes(trip.on_board)
         for product_id, volume in trip.volumes_by_product().items():
-            stock_used[(trip.depot_id, product_id)] = (
-                stock_used.get((trip.depot_id, product_id), 0.0) + volume
-            )
+            drawn = max(0.0, volume - carried.get(product_id, 0.0))
+            stock_used[(trip.depot_id, product_id)] = stock_used.get((trip.depot_id, product_id), 0.0) + drawn
         if is_locked:
             continue  # RM-17 : rendue telle quelle, non recontrôlée ici
 
@@ -243,25 +248,60 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
             ):
                 errors.append(f"RM-07 : {label}, produit interdit dans {load.compartment_id}")
             loaded[load.product_id] = loaded.get(load.product_id, 0.0) + load.planned_l
+        # Produit à bord (RJ-03) : compartiments pleins, un seul produit chacun, jamais rechargés.
+        on_board_ids: set[str] = set()
+        for line in trip.on_board:
+            compartment = compartments.get(line.compartment_id)
+            if compartment is None:
+                errors.append(f"{label} : produit à bord dans un compartiment inconnu {line.compartment_id}")
+                continue
+            if line.compartment_id in on_board_ids:
+                errors.append(f"RM-06 : {label}, deux lignes à bord dans {line.compartment_id}")
+            on_board_ids.add(line.compartment_id)
+        if on_board_ids & seen:
+            errors.append(f"RM-06/07 : {label}, chargement dans un compartiment qui porte du produit à bord")
         delivered = trip.volumes_by_product()
         for product_id in set(loaded) | set(delivered):
-            if abs(loaded.get(product_id, 0.0) - delivered.get(product_id, 0.0)) > 1e-2:
-                errors.append(f"{label} : chargement ≠ livraisons pour {product_id}")
+            expected = max(0.0, delivered.get(product_id, 0.0) - carried.get(product_id, 0.0))
+            if abs(loaded.get(product_id, 0.0) - expected) > 1e-2:
+                errors.append(f"{label} : chargement ≠ livraisons − produit à bord pour {product_id}")
+        if not trip.loads_at_depot and trip.loads:
+            errors.append(f"{label} : chargement prévu sur une tournée qui ne passe pas au dépôt")
+        if trip.loads_at_depot and trip.on_board and not trip.loads:
+            errors.append(f"{label} : passage au dépôt sans rien à charger")
 
         # Horaires recalculés à la main ; RM-09, RM-10, RM-11
         wait_min = depot.avg_wait_min if depot.avg_wait_min is not None else params.default_depot_wait_min
-        if trip.start_s < params.day_start_s or not _in_windows(trip.start_s, depot.windows):
-            errors.append(f"{label} : arrivée au dépôt hors horaires")
-        if trip.depart_s != trip.start_s + (wait_min + params.depot_loading_time_min) * 60:
-            errors.append(f"{label} : départ ≠ arrivée dépôt + attente + chargement")
-        clock, previous, distance = trip.depart_s, depot.id, 0
+        wait_load = (wait_min + params.depot_loading_time_min) * 60
+        distance = 0
+        previous = depot.id
+        if trip.start_s < params.day_start_s:
+            errors.append(f"{label} : départ avant le début de journée")
+        if not trip.loads_at_depot:
+            transfer = params.transfer_time_min * 60 if trip.transfer_at_start else 0
+            if trip.depart_s != trip.start_s + transfer:
+                errors.append(f"{label} : départ ≠ présence au point de départ (+ transbordement)")
+            previous = trip.start_location if trip.start_location is not None else depot.id
+        elif trip.start_location is None:
+            if not _in_windows(trip.start_s, depot.windows):
+                errors.append(f"{label} : arrivée au dépôt hors horaires")
+            if trip.depart_s != trip.start_s + wait_load:
+                errors.append(f"{label} : départ ≠ arrivée dépôt + attente + chargement")
+        else:
+            approach_m, approach_s = leg(problem, matrix, trip.start_location, depot.id)
+            distance += approach_m
+            at_depot = trip.depart_s - wait_load
+            if at_depot < trip.start_s + approach_s or not _in_windows(at_depot, depot.windows):
+                errors.append(f"{label} : arrivée au dépôt (après approche) incohérente ou hors horaires")
+        clock = trip.depart_s
         for position, stop in enumerate(trip.stops, start=1):
             station_d = stations[stop.station_id]
             if stop.seq != position:
                 errors.append(f"{label} : arrêts mal numérotés")
             if truck_d.size.rank > station_d.max_truck_size.rank:
                 errors.append(f"RM-09 : {label}, gabarit refusé par {station_d.id}")
-            if stop.arrival_s < clock + matrix.duration(previous, station_d.id):
+            leg_m, leg_s = leg(problem, matrix, previous, station_d.id)
+            if stop.arrival_s < clock + leg_s:
                 errors.append(f"{label} : arrivée à {station_d.id} avant la fin du trajet")
             if not _in_windows(stop.arrival_s, station_d.windows):
                 errors.append(f"RM-10 : {label}, arrivée à {station_d.id} hors horaires")
@@ -278,11 +318,12 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
             )
             if stop.departure_s != stop.arrival_s + unload_min * 60:
                 errors.append(f"{label} : départ de {station_d.id} ≠ arrivée + dépotage")
-            distance += matrix.distance(previous, station_d.id)
+            distance += leg_m
             clock, previous = stop.departure_s, station_d.id
-        if trip.return_s != clock + matrix.duration(previous, depot.id):
+        back_m, back_s = leg(problem, matrix, previous, depot.id)
+        if trip.return_s != clock + back_s:
             errors.append(f"{label} : heure de retour incohérente")
-        if trip.distance_m != distance + matrix.distance(previous, depot.id):
+        if trip.distance_m != distance + back_m:
             errors.append(f"{label} : distance incohérente")
         if trip.return_s - trip.depart_s > params.max_service_s:
             errors.append(f"RM-11 : {label} dépasse la durée max de service")
@@ -306,4 +347,36 @@ def check_invariants(problem: PlanningProblem, matrix: Matrix, result: PlanningR
     for key, volume in stock_used.items():
         if key in problem.depot_stocks and volume > problem.depot_stocks[key] + EPS:
             errors.append(f"RM-08 : stock dépassé pour {key}")
+    return errors
+
+
+def _volumes(lines) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for line in lines:
+        totals[line.product_id] = totals.get(line.product_id, 0.0) + line.planned_l
+    return totals
+
+
+def _check_on_board_chain(problem: PlanningProblem, result: PlanningResult) -> list[str]:
+    """RJ-03 : la première tournée calculée d'un camion part avec tout son produit à bord ; chaque
+    tournée suivante avec ce que la précédente n'a pas livré ; jamais plus livré qu'à bord + chargé."""
+    errors: list[str] = []
+    locked = {t.truck_id for t in problem.locked_trips}
+    by_truck: dict[str, list] = {}
+    for trip in result.trips:
+        if not trip.locked:
+            by_truck.setdefault(trip.truck_id, []).append(trip)
+    for truck_id, trips in by_truck.items():
+        carried = _volumes(problem.on_board.get(truck_id, [])) if truck_id not in locked else {}
+        for trip in sorted(trips, key=lambda t: t.start_s):
+            on_board = _volumes(trip.on_board)
+            for product_id in set(on_board) | set(carried):
+                if abs(on_board.get(product_id, 0.0) - carried.get(product_id, 0.0)) > 1e-2:
+                    errors.append(f"tournée {trip.seq} : produit à bord au départ incohérent ({product_id})")
+            delivered = trip.volumes_by_product()
+            carried = {
+                p: v - min(v, delivered.get(p, 0.0))
+                for p, v in on_board.items()
+                if v - delivered.get(p, 0.0) > 1e-6
+            }
     return errors

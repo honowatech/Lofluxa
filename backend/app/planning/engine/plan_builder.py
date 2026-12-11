@@ -103,7 +103,12 @@ def build_plan(ctx: Context, by_id: dict[str, Candidate], routes: list[Route]) -
         truck = ctx.trucks[route.truck_id]
         trip = TripD(seq=0, truck_id=route.truck_id, depot_id=route.depot_id)
         trip.stops = make_stops(ctx, [by_id[o] for o in route.order_ids])
-        while trip.stops and not ctx.fits(truck, trip.volumes_by_product()):
+        # RJ-03 : la première tournée du camion part avec le produit à bord ; les suivantes ne
+        # chargent que dans les compartiments vides (le reliquat à bord est recalculé ensuite).
+        first = route.truck_id not in plan.days
+        delivers = first and route.truck_id in ctx.delivers_on_board
+        on_board = ctx.carried.get(route.truck_id, []) if delivers else []
+        while trip.stops and not ctx.fits_trip(truck.id, trip.volumes_by_product(), on_board):
             victim = _victim(ctx, [d for s in trip.stops for d in s.deliveries], by_id)
             remove_delivery(trip, victim)
             report.excluded.add((victim.order_id, truck.id))
@@ -132,11 +137,15 @@ def build_plan(ctx: Context, by_id: dict[str, Candidate], routes: list[Route]) -
             )
             victim = _victim(ctx, pool, by_id)
             remove_delivery(trip, victim)
-            text = (
-                "Durée maximale de service dépassée sur la tournée après recalcul des horaires."
-                if reason == UnservedReason.SERVICE_DURATION
-                else "Fenêtre horaire impossible à tenir après recalcul des horaires de la tournée."
-            )
+            text = {
+                UnservedReason.SERVICE_DURATION: (
+                    "Durée maximale de service dépassée sur la tournée après recalcul des horaires."
+                ),
+                UnservedReason.COMPARTMENT: (
+                    "Le complément à charger ne tient pas dans les compartiments vides du camion "
+                    "(produit à bord, RM-05/06/07)."
+                ),
+            }.get(reason, "Fenêtre horaire impossible à tenir après recalcul des horaires de la tournée.")
             report.removals.append(Removal(victim.order_id, reason, text))
             day[:] = [t for t in day if t.stops]
         if not day:

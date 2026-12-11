@@ -4,6 +4,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
+from geoalchemy2 import Geography
 from sqlalchemy import (
     Boolean,
     Date,
@@ -15,6 +16,8 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     String,
     Text,
+    false,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -88,6 +91,13 @@ class Trip(Base, IdMixin, TimestampMixin):
     actual_depart_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_return_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     actual_distance_m: Mapped[int | None] = mapped_column(Integer)
+    # Addendum V2 (migration v3_tournees_hors_depot) : point de départ hors dépôt (RP-02, RP-03, RJ-03),
+    # tournée sans chargement au dépôt, transbordement au départ, produit déjà à bord au départ
+    # ([{compartment_id, product_id, planned_l}], en plus du plan de chargement `compartment_loads`).
+    start_location = mapped_column(Geography("POINT", srid=4326), nullable=True)
+    loads_at_depot: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    transfer_at_start: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    on_board: Mapped[list | None] = mapped_column(JSONB)
 
     plan: Mapped[Plan] = relationship(back_populates="trips")
     stops: Mapped[list["Stop"]] = relationship(
