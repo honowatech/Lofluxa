@@ -6,7 +6,7 @@
 import { CircleCheck, CircleHelp, CircleX, Info, TriangleAlert } from "lucide-react";
 
 import { fr } from "@/i18n/fr";
-import { formatKm, formatNumber, formatPercent } from "@/lib/format";
+import { formatKm, formatLocalTime, formatNumber, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import type { Comparison } from "./api";
@@ -206,6 +206,8 @@ export function VerdictBanner({ comparison }: { comparison: Comparison }) {
         </div>
       </div>
 
+      <ResourcesReserve comparison={comparison} />
+
       {approximate && (
         <p
           className="mt-3 flex items-start gap-1.5 border-t border-foreground/10 pt-2 text-xs text-foreground/75"
@@ -218,5 +220,57 @@ export function VerdictBanner({ comparison }: { comparison: Comparison }) {
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * Réserves du serveur sur la lecture du verdict (`warnings`, lot L7) : aujourd'hui « ressources inégales »
+ * (`equal_resources` faux, le plan B a été calculé sans des camions ou chauffeurs utilisés par le plan A).
+ * Affichées dans le bandeau du verdict, comme dans le PDF ; le verdict lui-même n'est pas modifié (L15-25).
+ */
+function ResourcesReserve({ comparison }: { comparison: Comparison }) {
+  const warnings = comparison.warnings ?? [];
+  if (warnings.length === 0 && comparison.equal_resources !== false) return null;
+  return (
+    <div
+      role="note"
+      aria-label={t.reserveTitle}
+      className="mt-3 flex flex-col gap-1.5 rounded-md border border-warning/50 bg-warning-soft px-3 py-2 text-sm"
+      data-testid="verdict-reserve"
+    >
+      {warnings.length === 0 ? (
+        <p className="flex items-start gap-1.5">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <span>
+            <strong className="font-semibold">{t.reserveTitle} —</strong> {t.reserveFallback}
+          </span>
+        </p>
+      ) : (
+        warnings.map((warning) => (
+          <div key={warning.code} className="flex items-start gap-1.5" data-code={warning.code}>
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p>
+                <strong className="font-semibold">{t.reserveTitle} —</strong> {warning.message}
+              </p>
+              {warning.resources.length > 0 && (
+                <ul className="list-disc pl-4 text-xs text-foreground/80">
+                  {warning.resources.map((resource) => (
+                    <li key={`${resource.kind}-${resource.id}`}>
+                      {t.reserveResource(
+                        resource.kind,
+                        resource.label,
+                        resource.reason,
+                        resource.since ? formatLocalTime(resource.since) : null,
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
   );
 }

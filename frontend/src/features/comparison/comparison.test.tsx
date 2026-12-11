@@ -5,7 +5,15 @@ import { server } from "@/mocks/server";
 import { loginAs, renderApp } from "@/test/utils";
 
 import type { PlanMetrics } from "./api";
-import { comparisonHandlers, DASHBOARD_NO_PLAN, DAY, FAVORABLE, IDS, PLANS } from "./fixtures";
+import {
+  comparisonHandlers,
+  DASHBOARD_NO_PLAN,
+  DAY,
+  FAVORABLE,
+  IDS,
+  PLANS,
+  UNEQUAL_RESOURCES,
+} from "./fixtures";
 import { preselect } from "./index";
 import { formatDelta, formatDeltaPct, formatMetric } from "./metricFormat";
 import { planPoints } from "./RouteMaps";
@@ -61,6 +69,32 @@ describe("Comparaison — verdict et indicateurs", () => {
     expect(screen.getByRole("combobox", { name: "Plan A" })).toHaveValue(IDS.reference);
     expect(screen.getByRole("combobox", { name: "Plan B" })).toHaveValue(IDS.replay);
     expect(screen.getByText(/Présélection : journée de référence du jour/)).toBeInTheDocument();
+  });
+
+  it("E8 : affiche la réserve « ressources inégales » dans le bandeau du verdict, sans changer le verdict", async () => {
+    use({ comparison: UNEQUAL_RESOURCES });
+    loginAs("manager");
+    renderApp(URL_BASE);
+
+    const verdict = await screen.findByTestId("verdict");
+    const reserve = within(verdict).getByTestId("verdict-reserve");
+    expect(reserve).toHaveAccessibleName("Réserve");
+    expect(reserve).toHaveTextContent(
+      "Réserve — Comparaison à ressources inégales : le plan B a été calculé sans des ressources utilisées par le plan A (camion LT 201 DA).",
+    );
+    // Détail de la ressource, heure de Douala (RM-20).
+    expect(reserve).toHaveTextContent("Camion LT 201 DA : Panne déclarée en tournée (depuis 09:30).");
+    // Le verdict reste celui du serveur (question L15-25 en attente).
+    expect(verdict).toHaveAttribute("data-outcome", "success");
+    expect(within(verdict).getByTestId("verdict-status")).toHaveTextContent("Objectif atteint");
+  });
+
+  it("à ressources égales, aucune réserve", async () => {
+    use();
+    loginAs("manager");
+    renderApp(URL_BASE);
+    const verdict = await screen.findByTestId("verdict");
+    expect(within(verdict).queryByTestId("verdict-reserve")).not.toBeInTheDocument();
   });
 
   it("affiche les écarts en valeur et en %, et le plan avantagé donné par le serveur", async () => {

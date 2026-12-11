@@ -93,6 +93,11 @@ export const comparisonTexts = {
       `${plans} : distances estimées à vol d'oiseau corrigé, sans le réseau routier (serveur d'itinéraires indisponible lors du calcul). Les deux plans sont mesurés de la même façon ; les kilomètres affichés ne sont pas ceux de la route.`,
     approximateBoth: "Plans A et B",
     approximateOne: (side: string) => `Plan ${side}`,
+    reserveTitle: "Réserve",
+    reserveFallback:
+      "Comparaison à ressources inégales : le plan B n'a pas disposé de toutes les ressources du plan A. Le verdict est à lire avec cette réserve.",
+    reserveResource: (kind: string, label: string, reason: string, since: string | null) =>
+      `${kind === "truck" ? "Camion" : kind === "driver" ? "Chauffeur" : "Ressource"} ${label} : ${reason}${since ? ` (depuis ${since})` : ""}.`,
   },
 
   metrics: {

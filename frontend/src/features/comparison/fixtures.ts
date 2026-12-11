@@ -295,6 +295,27 @@ function build(
   };
 }
 
+/** Réserve « ressources inégales » du serveur (lot L7) : le camion de A tombé en panne avant le rejeu. */
+export const UNEQUAL_RESOURCES: Pick<Comparison, "warnings" | "equal_resources"> = {
+  equal_resources: false,
+  warnings: [
+    {
+      code: "resources_differ",
+      message:
+        "Comparaison à ressources inégales : le plan B a été calculé sans des ressources utilisées par le plan A (camion LT 201 DA). Le verdict est à lire avec cette réserve.",
+      resources: [
+        {
+          kind: "truck",
+          id: "truck-lt201",
+          label: "LT 201 DA",
+          reason: "Panne déclarée en tournée",
+          since: "2027-01-12T08:30:00Z",
+        },
+      ],
+    },
+  ],
+};
+
 /** Résultat favorable : journée A contre son rejeu. */
 export const FAVORABLE = build(
   PLANS[2],
@@ -556,7 +577,13 @@ export interface Recorded {
  * ajoutent leurs plans, comme le ferait le serveur.
  */
 export function comparisonHandlers(
-  options: { plans?: PlanRow[]; dashboard?: Dashboard; taskStates?: Partial<Task>[] } = {},
+  options: {
+    plans?: PlanRow[];
+    dashboard?: Dashboard;
+    taskStates?: Partial<Task>[];
+    /** Champs remplacés dans chaque comparaison renvoyée (ex. réserve « ressources inégales »). */
+    comparison?: Partial<Comparison>;
+  } = {},
 ): { handlers: HttpHandler[]; recorded: Recorded } {
   const plans = (options.plans ?? PLANS).map((plan) => ({ ...plan }));
   const recorded: Recorded = { imports: [], replays: [], pdf: [] };
@@ -586,7 +613,9 @@ export function comparisonHandlers(
     http.get(`${API}/comparison`, ({ request }) => {
       const query = new URL(request.url).searchParams;
       const found = byPair[`${query.get("plan_a")}:${query.get("plan_b")}`];
-      return found ? HttpResponse.json(found) : errorResponse(404, "not_found", "Plan introuvable.");
+      return found
+        ? HttpResponse.json({ ...found, ...options.comparison })
+        : errorResponse(404, "not_found", "Plan introuvable.");
     }),
     http.get(`${API}/comparison.pdf`, ({ request }) => {
       recorded.pdf.push(new URL(request.url).search);
