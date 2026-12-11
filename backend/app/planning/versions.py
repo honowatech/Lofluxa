@@ -112,6 +112,10 @@ async def copy_plan(session: AsyncSession, source: Plan, *, version: int) -> tup
             actual_depart_at=trip.actual_depart_at,
             actual_return_at=trip.actual_return_at,
             actual_distance_m=trip.actual_distance_m,
+            start_location=trip.start_location,
+            loads_at_depot=trip.loads_at_depot,
+            transfer_at_start=trip.transfer_at_start,
+            on_board=trip.on_board,
         )
         ids.trips[trip.id] = trip_copy.id
         for stop in trip.stops:

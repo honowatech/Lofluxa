@@ -5,6 +5,10 @@ pénurie), `supply` (déclaration d'une pénurie) ; `admin` passe partout.
 
 Ajouts à la spec §9 (voir docs/questions/l10-evenements.md) : `GET /events/replacement-options`,
 `GET /events/{event_id}`, `GET /events/{event_id}/impact`, `POST /events/{event_id}/resolve`.
+
+Addendum V2 (lot V4, CONTRATS §9.2) : options de panne RP-01 à RP-04 (`POST /events/truck-breakdown`,
+`GET /events/breakdown-options`), remise en service RP-06 (`POST /trucks/{id}/repaired`), issue du
+produit à bord RS-11 (`POST /trucks/{id}/on-board/settle`).
 """
 
 import uuid
@@ -17,17 +21,23 @@ from app.core.deps import CurrentUser, Page, PageDep, SessionDep, require_roles
 from app.core.enums import EventType, Role
 from app.core.settings_store import get_setting
 from app.core.time import to_local, utcnow
-from app.events import journal, service, shortage
+from app.events import breakdown, journal, onboard, service, shortage
 from app.events.schemas import (
+    BreakdownOptionsOut,
     DriverUnavailableIn,
     EventOut,
     EventResultOut,
+    LocationIn,
+    OnBoardSettleIn,
+    OnBoardSettleOut,
     ProductShortageIn,
     ReplacementOptionsOut,
     ResolveIn,
     ResolveOut,
     ShortageOut,
     TruckBreakdownIn,
+    TruckRepairedIn,
+    TruckRepairedOut,
 )
 from app.users.models import User
 
@@ -39,8 +49,12 @@ Supply = Annotated[User, Depends(require_roles(Role.SUPPLY))]
 
 @router.post("/events/truck-breakdown", response_model=EventResultOut)
 async def truck_breakdown(payload: TruckBreakdownIn, session: SessionDep, _: Dispatcher) -> EventResultOut:
-    """F6.1, RM-19 : panne de camion sur une tournée publiée → les arrêts non livrés passent sur une
-    nouvelle tournée du camion de remplacement, dans une nouvelle version du plan (RM-18)."""
+    """F6.1 V2 : panne de camion sur une tournée publiée, nouvelle version du plan (RM-18). Option
+    `reload_at_depot` (RP-01, défaut, RM-19) : les arrêts non livrés passent sur une tournée du camion de
+    remplacement qui recharge au dépôt ; `transfer_on_site` (RP-02) : transbordement au lieu de la panne ;
+    `repair_on_site` (RP-03) : la tournée reprend après le dépannage ; `loss` (RP-04) : produit perdu,
+    arrêts non livrés à replanifier. Le camion en panne est indisponible jusqu'à sa remise en service
+    (RP-06), sauf RP-03."""
     return await service.truck_breakdown(session, payload)
 
 
@@ -77,6 +91,45 @@ async def replacement_options(
     return await service.replacement_options(
         session, trip_id, replacement_truck_id=replacement_truck_id, occurred_at=occurred_at
     )
+
+
+@router.get("/events/breakdown-options", response_model=BreakdownOptionsOut)
+async def breakdown_options(
+    session: SessionDep,
+    _: CurrentUser,
+    trip_id: uuid.UUID,
+    occurred_at: Annotated[
+        datetime | None, Query(description="Heure de la panne (défaut : maintenant).")
+    ] = None,
+    lat: Annotated[float | None, Query(ge=-90, le=90, description="Lieu de la panne (RP-05).")] = None,
+    lon: Annotated[float | None, Query(ge=-180, le=180)] = None,
+    repair_delay_min: Annotated[
+        int | None, Query(ge=0, description="RP-03 : délai de dépannage estimé (défaut : 0, à saisir).")
+    ] = None,
+) -> BreakdownOptionsOut:
+    """Assistant de panne (addendum V2 §5) : les quatre options avec disponibilité, motif, camions
+    candidats, arrêts touchés, produit à bord, violations simulées et résumé. Lecture seule."""
+    location = LocationIn(lat=lat, lon=lon) if lat is not None and lon is not None else None
+    return await breakdown.breakdown_options(
+        session, trip_id, occurred_at=occurred_at, location=location, repair_delay_min=repair_delay_min
+    )
+
+
+@router.post("/trucks/{truck_id}/repaired", response_model=TruckRepairedOut)
+async def truck_repaired(
+    truck_id: uuid.UUID, payload: TruckRepairedIn, session: SessionDep, _: Dispatcher
+) -> TruckRepairedOut:
+    """RP-06 : remise en service d'un camion en panne ; il redevient affectable à partir de cette heure."""
+    return await onboard.truck_repaired(session, truck_id, payload)
+
+
+@router.post("/trucks/{truck_id}/on-board/settle", response_model=OnBoardSettleOut)
+async def settle_on_board(
+    truck_id: uuid.UUID, payload: OnBoardSettleIn, session: SessionDep, _: Dispatcher
+) -> OnBoardSettleOut:
+    """RS-11 : issue du produit à bord (retour en cuve, transbordement, perte, garder à bord), par
+    compartiment ou en bloc ; lève l'alerte « produit à bord non soldé » (RS-12)."""
+    return await onboard.settle(session, truck_id, payload)
 
 
 @router.get("/events", response_model=Page[EventOut])

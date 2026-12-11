@@ -8,16 +8,53 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.core.enums import EventType, PlanStatus, Severity, TripStatus, TruckSize
+from app.core.enums import (
+    BreakdownOption,
+    EventType,
+    OnBoardOutcome,
+    PlanStatus,
+    Severity,
+    TripStatus,
+    TruckSize,
+)
 from app.planning.schemas import PlanOut, UtcDatetime
 
 # --------------------------------------------------------------------------- entrées
 
 
+class LocationIn(BaseModel):
+    """Lieu de la panne saisi (coordonnées GPS, RP-05)."""
+
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class TruckBreakdownIn(BaseModel):
     trip_id: uuid.UUID
-    replacement_truck_id: uuid.UUID
+    # RP-01 (rechargement au dépôt) : obligatoire. RP-02 : à défaut de `transfer_truck_id`.
+    replacement_truck_id: uuid.UUID | None = None
     replacement_driver_id: uuid.UUID | None = None
+    # Addendum V2 (§5, CONTRATS §9.2) :
+    option: BreakdownOption = Field(
+        BreakdownOption.RELOAD_AT_DEPOT,
+        description="RP-01 `reload_at_depot` (défaut), RP-02 `transfer_on_site`, RP-03 `repair_on_site`, "
+        "RP-04 `loss`.",
+    )
+    location: LocationIn | None = Field(
+        None, description="Lieu de la panne (RP-05). Défaut : position estimée entre deux arrêts."
+    )
+    repair_delay_min: int | None = Field(
+        None, ge=0, le=7 * 24 * 60, description="RP-03 : délai estimé de dépannage, en minutes."
+    )
+    transfer_truck_id: uuid.UUID | None = Field(None, description="RP-02 : camion qui reçoit le produit.")
+    compartment_map: dict[uuid.UUID, uuid.UUID] | None = Field(
+        None,
+        description="RP-02 : compartiment du camion en panne → compartiment du camion de remplacement. "
+        "Défaut : correspondance automatique compatible (RM-05/06/07).",
+    )
+    loss_reason: str | None = Field(
+        None, max_length=500, description="RP-04 : motif de la perte (obligatoire)."
+    )
     # Ajouts à la spec §9 (facultatifs) :
     occurred_at: UtcDatetime | None = Field(None, description="Heure de la panne (défaut : maintenant).")
     reason: str | None = Field(None, max_length=500)
@@ -26,6 +63,27 @@ class TruckBreakdownIn(BaseModel):
         description="Publier la nouvelle version si elle n'a aucune violation bloquante. Par défaut : "
         "oui si cet appel a créé la version, non si un brouillon était déjà en préparation.",
     )
+
+
+class TruckRepairedIn(BaseModel):
+    occurred_at: UtcDatetime | None = Field(
+        None, description="Heure de remise en service (défaut : maintenant)."
+    )
+    comment: str | None = Field(None, max_length=500)
+
+
+class OnBoardSettleIn(BaseModel):
+    """Issue du produit à bord d'un camion (RS-11), par compartiment ou en bloc."""
+
+    outcome: OnBoardOutcome
+    compartment_ids: list[uuid.UUID] | None = Field(None, description="Défaut : tout le camion.")
+    depot_id: uuid.UUID | None = Field(None, description="`return` : dépôt qui reçoit le produit.")
+    to_truck_id: uuid.UUID | None = Field(None, description="`transfer` : camion qui reçoit le produit.")
+    to_compartments: dict[uuid.UUID, uuid.UUID] | None = Field(
+        None, description="`transfer` : compartiment → compartiment (défaut : correspondance automatique)."
+    )
+    reason: str | None = Field(None, max_length=500, description="`loss` : motif (obligatoire).")
+    occurred_at: UtcDatetime | None = Field(None, description="Heure de l'issue (défaut : maintenant).")
 
 
 class DriverUnavailableIn(BaseModel):
@@ -128,6 +186,34 @@ class OtherTripOut(BaseModel):
     pending_stops: int
 
 
+class LocationOut(BaseModel):
+    """Lieu de la panne (RP-05)."""
+
+    lat: float
+    lon: float
+    source: Literal["gps", "estimated", "depot"]
+    label: str
+
+
+class OnBoardItemOut(BaseModel):
+    """Produit en transit dans un compartiment (RS-10), et ce qu'il devient."""
+
+    truck_id: uuid.UUID
+    truck_plate: str | None = None
+    compartment_id: uuid.UUID
+    compartment_position: int | None = None
+    product_id: uuid.UUID
+    product_code: str | None = None
+    origin_depot_id: uuid.UUID | None = None
+    volume_l: float
+    since: UtcDatetime | None = None
+    trip_id: uuid.UUID | None = None
+    unsettled: bool = False
+    to_truck_id: uuid.UUID | None = None
+    to_compartment_id: uuid.UUID | None = None
+    fate: str | None = Field(None, description="Ce que devient ce produit (phrase).")
+
+
 class EventResultOut(PlanResultOut):
     """Réponse des routes panne de camion et chauffeur indisponible."""
 
@@ -141,6 +227,14 @@ class EventResultOut(PlanResultOut):
     transferred_stop_ids: list[uuid.UUID] = []
     kept_stop_ids: list[uuid.UUID] = []
     other_impacted_trips: list[OtherTripOut] = []
+    # Addendum V2 (panne de camion uniquement) :
+    option: BreakdownOption | None = None
+    location: LocationOut | None = None
+    on_board: list[OnBoardItemOut] = []
+    movement_ids: list[uuid.UUID] = []
+    released_order_ids: list[uuid.UUID] = Field(
+        [], description="RP-04 : commandes des arrêts non livrés, repassées `confirmed` (reliquat)."
+    )
 
 
 class ReasonOut(BaseModel):
@@ -271,3 +365,73 @@ class ShortageOut(BaseModel):
 
 class ResolveOut(ShortageOut):
     results: list[PlanResultOut]
+
+
+# --------------------------------------------------------------------------- pannes (addendum V2)
+
+
+class AffectedStopOut(BaseModel):
+    stop_id: uuid.UUID
+    seq: int
+    station_id: uuid.UUID
+    station_code: str | None = None
+    planned_l: float
+    planned_arrival_at: UtcDatetime | None = None
+    simulated_arrival_at: UtcDatetime | None = Field(
+        None, description="Heure d'arrivée recalculée par la simulation de l'option."
+    )
+
+
+class BreakdownCandidateOut(TruckOptionOut):
+    """Camion de remplacement évalué pour RP-01 ou RP-02."""
+
+    arrival_at: UtcDatetime | None = Field(None, description="RP-02 : arrivée estimée au lieu de la panne.")
+    busy_until: UtcDatetime | None = Field(
+        None, description="RP-02 : fin de la tournée en cours du camion, avant de rejoindre le lieu."
+    )
+    compartment_map: dict[str, str] = Field(
+        {}, description="RP-02 : correspondance proposée compartiment du camion en panne → compartiment."
+    )
+    transferable_l: float = 0.0
+
+
+class BreakdownOptionOut(BaseModel):
+    option: BreakdownOption
+    rule_code: str  # RP-01 … RP-04
+    label: str
+    available: bool
+    reason_unavailable: str | None = None
+    replacement_truck_candidates: list[BreakdownCandidateOut] = []
+    affected_stops: list[AffectedStopOut] = []
+    on_board: list[OnBoardItemOut] = []
+    violations: list[RuleIssueOut] = Field(
+        [], description="Violations nouvelles de la simulation (meilleur candidat pour RP-01 / RP-02)."
+    )
+    summary: str
+
+
+class BreakdownOptionsOut(BaseModel):
+    """Assistant de panne (addendum V2, §5) : les quatre options et leurs conséquences. Lecture seule."""
+
+    trip: TripBriefOut
+    occurred_at: UtcDatetime
+    location: LocationOut
+    on_board: list[OnBoardItemOut]
+    options: list[BreakdownOptionOut]
+
+
+class TruckRepairedOut(BaseModel):
+    event: EventOut
+    truck_id: uuid.UUID
+    truck_plate: str
+    repaired_at: UtcDatetime
+    broken_since: UtcDatetime | None = None
+    period_closed: bool = Field(description="Indisponibilité (RJ-02, lot V5) refermée.")
+
+
+class OnBoardSettleOut(BaseModel):
+    event: EventOut
+    truck_id: uuid.UUID
+    outcome: OnBoardOutcome
+    movement_ids: list[uuid.UUID]
+    settled: list[OnBoardItemOut]

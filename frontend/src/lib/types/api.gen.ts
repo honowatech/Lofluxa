@@ -409,8 +409,12 @@ export interface paths {
     put?: never;
     /**
      * Truck Breakdown
-     * @description F6.1, RM-19 : panne de camion sur une tournée publiée → les arrêts non livrés passent sur une
-     *     nouvelle tournée du camion de remplacement, dans une nouvelle version du plan (RM-18).
+     * @description F6.1 V2 : panne de camion sur une tournée publiée, nouvelle version du plan (RM-18). Option
+     *     `reload_at_depot` (RP-01, défaut, RM-19) : les arrêts non livrés passent sur une tournée du camion de
+     *     remplacement qui recharge au dépôt ; `transfer_on_site` (RP-02) : transbordement au lieu de la panne ;
+     *     `repair_on_site` (RP-03) : la tournée reprend après le dépannage ; `loss` (RP-04) : produit perdu,
+     *     arrêts non livrés à replanifier. Le camion en panne est indisponible jusqu'à sa remise en service
+     *     (RP-06), sauf RP-03.
      */
     post: operations["truck_breakdown_api_v1_events_truck_breakdown_post"];
     delete?: never;
@@ -475,6 +479,68 @@ export interface paths {
     get: operations["replacement_options_api_v1_events_replacement_options_get"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/events/breakdown-options": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Breakdown Options
+     * @description Assistant de panne (addendum V2 §5) : les quatre options avec disponibilité, motif, camions
+     *     candidats, arrêts touchés, produit à bord, violations simulées et résumé. Lecture seule.
+     */
+    get: operations["breakdown_options_api_v1_events_breakdown_options_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/trucks/{truck_id}/repaired": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Truck Repaired
+     * @description RP-06 : remise en service d'un camion en panne ; il redevient affectable à partir de cette heure.
+     */
+    post: operations["truck_repaired_api_v1_trucks__truck_id__repaired_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/trucks/{truck_id}/on-board/settle": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Settle On Board
+     * @description RS-11 : issue du produit à bord (retour en cuve, transbordement, perte, garder à bord), par
+     *     compartiment ou en bloc ; lève l'alerte « produit à bord non soldé » (RS-12).
+     */
+    post: operations["settle_on_board_api_v1_trucks__truck_id__on_board_settle_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1761,6 +1827,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AffectedStopOut */
+    AffectedStopOut: {
+      /**
+       * Stop Id
+       * Format: uuid
+       */
+      stop_id: string;
+      /** Seq */
+      seq: number;
+      /**
+       * Station Id
+       * Format: uuid
+       */
+      station_id: string;
+      /** Station Code */
+      station_code?: string | null;
+      /** Planned L */
+      planned_l: number;
+      /** Planned Arrival At */
+      planned_arrival_at?: string | null;
+      /**
+       * Simulated Arrival At
+       * @description Heure d'arrivée recalculée par la simulation de l'option.
+       */
+      simulated_arrival_at?: string | null;
+    };
     /** AlternativeDepotOut */
     AlternativeDepotOut: {
       /**
@@ -1863,6 +1955,130 @@ export interface components {
        * @description Fichier .xlsx ou .csv conforme au modèle
        */
       file: string;
+    };
+    /**
+     * BreakdownCandidateOut
+     * @description Camion de remplacement évalué pour RP-01 ou RP-02.
+     */
+    BreakdownCandidateOut: {
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      /** Plate */
+      plate: string;
+      size: components["schemas"]["TruckSize"];
+      /** Carrier Name */
+      carrier_name?: string | null;
+      /** Total Capacity L */
+      total_capacity_l: number;
+      /** Assigned Driver Id */
+      assigned_driver_id?: string | null;
+      /** Assigned Driver Name */
+      assigned_driver_name?: string | null;
+      /**
+       * Other Trip Seqs
+       * @default []
+       */
+      other_trip_seqs: number[];
+      /** Eligible */
+      eligible: boolean;
+      /**
+       * Reasons
+       * @default []
+       */
+      reasons: components["schemas"]["ReasonOut"][];
+      /** Suggested Driver Id */
+      suggested_driver_id?: string | null;
+      /** Suggested Driver Name */
+      suggested_driver_name?: string | null;
+      /**
+       * Driver Required
+       * @default false
+       */
+      driver_required: boolean;
+      /**
+       * Arrival At
+       * @description RP-02 : arrivée estimée au lieu de la panne.
+       */
+      arrival_at?: string | null;
+      /**
+       * Busy Until
+       * @description RP-02 : fin de la tournée en cours du camion, avant de rejoindre le lieu.
+       */
+      busy_until?: string | null;
+      /**
+       * Compartment Map
+       * @description RP-02 : correspondance proposée compartiment du camion en panne → compartiment.
+       * @default {}
+       */
+      compartment_map: {
+        [key: string]: string;
+      };
+      /**
+       * Transferable L
+       * @default 0
+       */
+      transferable_l: number;
+    };
+    /**
+     * BreakdownOption
+     * @description Options proposées à la déclaration d'une panne (addendum V2, §5).
+     * @enum {string}
+     */
+    BreakdownOption: "reload_at_depot" | "transfer_on_site" | "repair_on_site" | "loss";
+    /** BreakdownOptionOut */
+    BreakdownOptionOut: {
+      option: components["schemas"]["BreakdownOption"];
+      /** Rule Code */
+      rule_code: string;
+      /** Label */
+      label: string;
+      /** Available */
+      available: boolean;
+      /** Reason Unavailable */
+      reason_unavailable?: string | null;
+      /**
+       * Replacement Truck Candidates
+       * @default []
+       */
+      replacement_truck_candidates: components["schemas"]["BreakdownCandidateOut"][];
+      /**
+       * Affected Stops
+       * @default []
+       */
+      affected_stops: components["schemas"]["AffectedStopOut"][];
+      /**
+       * On Board
+       * @default []
+       */
+      on_board: components["schemas"]["OnBoardItemOut"][];
+      /**
+       * Violations
+       * @description Violations nouvelles de la simulation (meilleur candidat pour RP-01 / RP-02).
+       * @default []
+       */
+      violations: components["schemas"]["RuleIssueOut"][];
+      /** Summary */
+      summary: string;
+    };
+    /**
+     * BreakdownOptionsOut
+     * @description Assistant de panne (addendum V2, §5) : les quatre options et leurs conséquences. Lecture seule.
+     */
+    BreakdownOptionsOut: {
+      trip: components["schemas"]["TripBriefOut"];
+      /**
+       * Occurred At
+       * Format: date-time
+       */
+      occurred_at: string;
+      location: components["schemas"]["LocationOut"];
+      /** On Board */
+      on_board: components["schemas"]["OnBoardItemOut"][];
+      /** Options */
+      options: components["schemas"]["BreakdownOptionOut"][];
     };
     /** BulkConfirmIn */
     BulkConfirmIn: {
@@ -2993,6 +3209,24 @@ export interface components {
        * @default []
        */
       other_impacted_trips: components["schemas"]["OtherTripOut"][];
+      option?: components["schemas"]["BreakdownOption"] | null;
+      location?: components["schemas"]["LocationOut"] | null;
+      /**
+       * On Board
+       * @default []
+       */
+      on_board: components["schemas"]["OnBoardItemOut"][];
+      /**
+       * Movement Ids
+       * @default []
+       */
+      movement_ids: string[];
+      /**
+       * Released Order Ids
+       * @description RP-04 : commandes des arrêts non livrés, repassées `confirmed` (reliquat).
+       * @default []
+       */
+      released_order_ids: string[];
     };
     /**
      * EventType
@@ -3456,6 +3690,33 @@ export interface components {
       /** Out Of Tolerance */
       out_of_tolerance: boolean;
     };
+    /**
+     * LocationIn
+     * @description Lieu de la panne saisi (coordonnées GPS, RP-05).
+     */
+    LocationIn: {
+      /** Lat */
+      lat: number;
+      /** Lon */
+      lon: number;
+    };
+    /**
+     * LocationOut
+     * @description Lieu de la panne (RP-05).
+     */
+    LocationOut: {
+      /** Lat */
+      lat: number;
+      /** Lon */
+      lon: number;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "gps" | "estimated" | "depot";
+      /** Label */
+      label: string;
+    };
     /** LoginIn */
     LoginIn: {
       /**
@@ -3573,6 +3834,114 @@ export interface components {
       trip_id: string | null;
       /** Unsettled */
       unsettled: boolean;
+    };
+    /**
+     * OnBoardItemOut
+     * @description Produit en transit dans un compartiment (RS-10), et ce qu'il devient.
+     */
+    OnBoardItemOut: {
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      /** Truck Plate */
+      truck_plate?: string | null;
+      /**
+       * Compartment Id
+       * Format: uuid
+       */
+      compartment_id: string;
+      /** Compartment Position */
+      compartment_position?: number | null;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code?: string | null;
+      /** Origin Depot Id */
+      origin_depot_id?: string | null;
+      /** Volume L */
+      volume_l: number;
+      /** Since */
+      since?: string | null;
+      /** Trip Id */
+      trip_id?: string | null;
+      /**
+       * Unsettled
+       * @default false
+       */
+      unsettled: boolean;
+      /** To Truck Id */
+      to_truck_id?: string | null;
+      /** To Compartment Id */
+      to_compartment_id?: string | null;
+      /**
+       * Fate
+       * @description Ce que devient ce produit (phrase).
+       */
+      fate?: string | null;
+    };
+    /**
+     * OnBoardOutcome
+     * @description Issue du produit à bord non soldé (RS-11).
+     * @enum {string}
+     */
+    OnBoardOutcome: "return" | "transfer" | "loss" | "keep";
+    /**
+     * OnBoardSettleIn
+     * @description Issue du produit à bord d'un camion (RS-11), par compartiment ou en bloc.
+     */
+    OnBoardSettleIn: {
+      outcome: components["schemas"]["OnBoardOutcome"];
+      /**
+       * Compartment Ids
+       * @description Défaut : tout le camion.
+       */
+      compartment_ids?: string[] | null;
+      /**
+       * Depot Id
+       * @description `return` : dépôt qui reçoit le produit.
+       */
+      depot_id?: string | null;
+      /**
+       * To Truck Id
+       * @description `transfer` : camion qui reçoit le produit.
+       */
+      to_truck_id?: string | null;
+      /**
+       * To Compartments
+       * @description `transfer` : compartiment → compartiment (défaut : correspondance automatique).
+       */
+      to_compartments?: {
+        [key: string]: string;
+      } | null;
+      /**
+       * Reason
+       * @description `loss` : motif (obligatoire).
+       */
+      reason?: string | null;
+      /**
+       * Occurred At
+       * @description Heure de l'issue (défaut : maintenant).
+       */
+      occurred_at?: string | null;
+    };
+    /** OnBoardSettleOut */
+    OnBoardSettleOut: {
+      event: components["schemas"]["EventOut"];
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      outcome: components["schemas"]["OnBoardOutcome"];
+      /** Movement Ids */
+      movement_ids: string[];
+      /** Settled */
+      settled: components["schemas"]["OnBoardItemOut"][];
     };
     /**
      * OrderIn
@@ -5666,13 +6035,39 @@ export interface components {
        * Format: uuid
        */
       trip_id: string;
-      /**
-       * Replacement Truck Id
-       * Format: uuid
-       */
-      replacement_truck_id: string;
+      /** Replacement Truck Id */
+      replacement_truck_id?: string | null;
       /** Replacement Driver Id */
       replacement_driver_id?: string | null;
+      /**
+       * @description RP-01 `reload_at_depot` (défaut), RP-02 `transfer_on_site`, RP-03 `repair_on_site`, RP-04 `loss`.
+       * @default reload_at_depot
+       */
+      option: components["schemas"]["BreakdownOption"];
+      /** @description Lieu de la panne (RP-05). Défaut : position estimée entre deux arrêts. */
+      location?: components["schemas"]["LocationIn"] | null;
+      /**
+       * Repair Delay Min
+       * @description RP-03 : délai estimé de dépannage, en minutes.
+       */
+      repair_delay_min?: number | null;
+      /**
+       * Transfer Truck Id
+       * @description RP-02 : camion qui reçoit le produit.
+       */
+      transfer_truck_id?: string | null;
+      /**
+       * Compartment Map
+       * @description RP-02 : compartiment du camion en panne → compartiment du camion de remplacement. Défaut : correspondance automatique compatible (RM-05/06/07).
+       */
+      compartment_map?: {
+        [key: string]: string;
+      } | null;
+      /**
+       * Loss Reason
+       * @description RP-04 : motif de la perte (obligatoire).
+       */
+      loss_reason?: string | null;
       /**
        * Occurred At
        * @description Heure de la panne (défaut : maintenant).
@@ -5831,6 +6226,39 @@ export interface components {
       notes: string | null;
       /** Compartments */
       compartments: components["schemas"]["CompartmentOut"][];
+    };
+    /** TruckRepairedIn */
+    TruckRepairedIn: {
+      /**
+       * Occurred At
+       * @description Heure de remise en service (défaut : maintenant).
+       */
+      occurred_at?: string | null;
+      /** Comment */
+      comment?: string | null;
+    };
+    /** TruckRepairedOut */
+    TruckRepairedOut: {
+      event: components["schemas"]["EventOut"];
+      /**
+       * Truck Id
+       * Format: uuid
+       */
+      truck_id: string;
+      /** Truck Plate */
+      truck_plate: string;
+      /**
+       * Repaired At
+       * Format: date-time
+       */
+      repaired_at: string;
+      /** Broken Since */
+      broken_since?: string | null;
+      /**
+       * Period Closed
+       * @description Indisponibilité (RJ-02, lot V5) refermée.
+       */
+      period_closed: boolean;
     };
     /**
      * TruckSize
@@ -6966,6 +7394,114 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ReplacementOptionsOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  breakdown_options_api_v1_events_breakdown_options_get: {
+    parameters: {
+      query: {
+        trip_id: string;
+        /** @description Heure de la panne (défaut : maintenant). */
+        occurred_at?: string | null;
+        /** @description Lieu de la panne (RP-05). */
+        lat?: number | null;
+        lon?: number | null;
+        /** @description RP-03 : délai de dépannage estimé (défaut : 0, à saisir). */
+        repair_delay_min?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BreakdownOptionsOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  truck_repaired_api_v1_trucks__truck_id__repaired_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        truck_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TruckRepairedIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TruckRepairedOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  settle_on_board_api_v1_trucks__truck_id__on_board_settle_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        truck_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["OnBoardSettleIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["OnBoardSettleOut"];
         };
       };
       /** @description Validation Error */

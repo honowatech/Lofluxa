@@ -281,7 +281,7 @@ class DashboardDelayOut(_Out):
 
 
 class DashboardAlertOut(_Out):
-    source: str  # plan (version en attente, toujours en tête) | violation | event
+    source: str  # plan (version en attente, toujours en tête) | violation | event | stock (RS-12)
     severity: Severity
     code: str  # RM-xx, type d'événement, ou `pending_draft`
     message: str
