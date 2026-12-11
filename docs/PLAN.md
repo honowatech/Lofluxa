@@ -271,13 +271,15 @@ effet sur une base préparée par `dev_setup.sh` seul ; à rendre indépendant d
 
 ### Travail restant
 
+Mis à jour le 11/12 par le lot « écrans » (branche `claude/tourneo-lot-ecrans-1211`, voir plus bas) : E3, E8,
+heure de saisie de la Journée, parcours `referentiels.e2e.ts`, contrôle préalable, ordre de `run.mjs` et
+vérifications L13 / L11 contre la vraie API sont faits.
+
 | Lot | Reste à faire |
 |---|---|
 | L1 / L10 | Selon la décision L10-26 : aligner RM-08 sur l'alerte de pénurie (ou l'inverse) pour le produit resté dans un camion en panne. |
-| L7 / L14 | Écart E8 (L15-24) : afficher à l'écran Comparaison la réserve « ressources inégales » ; verdict global selon L15-25. |
-| L13 | Écart E3 (L15-23) : distinguer deux plans publiés en version 1 dans Chargement et Suivi. Bloc « Derniers événements » de la Journée (L11) : heure de l'événement seulement. |
-| L9 | Parcours `referentiels.e2e.ts` indépendant de la pagination ; retirer l'import des dépôts du contrôle préalable et, si possible, l'ordre imposé de `e2e/run.mjs`. |
-| L13 / L11 | Vérifier « livrée en partie » (L13) et le bandeau `pending_draft` (L11) contre la vraie API, au-delà des parcours existants. |
+| L7 / L14 | Verdict global de la comparaison selon la décision L15-25 (la réserve « ressources inégales » est affichée, le verdict inchangé). |
+| L11 / L4 | Facultatif : l'écran Commandes n'affiche pas le reliquat (`remaining_l`, `delivered_l` de `GET /orders`) d'une commande livrée en partie ; seul le statut « Confirmée » le laisse deviner (le Suivi, lui, l'annonce). |
 
 ### Décisions attendues du responsable
 

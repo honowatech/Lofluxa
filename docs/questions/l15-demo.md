@@ -44,7 +44,7 @@ métier : ce sont des données de démonstration, à remplacer par les référen
 
 ## Défauts trouvés en rejouant la démonstration (09/12/2026)
 
-L15-21 est corrigé (11/12) ; les autres ne le sont pas et sont contournés dans `docs/DEMO.md`.
+L15-21, L15-23 et L15-24 sont corrigés (11/12).
 
 ### L15-21 — `load_demo.py` ressaisissait les stocks dépôt à chaque passage (scripts de démonstration, L15) — corrigé le 11/12
 
@@ -66,7 +66,7 @@ L15-21 est corrigé (11/12) ; les autres ne le sont pas et sont contournés dans
   le camion en panne (A : 1 violation RM-08 ; B : 19 / 20). J5 se fait sur un jour sans incident
   (`DEMO.md` J5). Avant le correctif, la remise silencieuse du stock masquait cet effet.
 
-### L15-23 — Chargement et Suivi : deux plans publiés en version 1 affichent la même mention « Plan v1 » (L13)
+### L15-23 — Chargement et Suivi : deux plans publiés en version 1 affichent la même mention « Plan v1 » (L13) — corrigé le 11/12
 
 - **Étapes** : `load_demo.py demo_douala --day 2027-01-13 --compute` ; publier le plan ; créer et confirmer
   une commande (DLA04, super, 3 000 L) ; calculer et publier le second plan ; ouvrir **Chargement** et
@@ -76,9 +76,13 @@ L15-21 est corrigé (11/12) ; les autres ne le sont pas et sont contournés dans
 - **Obtenu** : « Tournée 1 · CE-404-AD · Serge Owona · SCDP-DLA · Plan v1 » et « Tournée 1 · LT-403-AC · Paul
   Tchoupo · SCDP-DLA · Plan v1 » (`t.list.plan(plan_version, plan_label)`, `plan_label` vide pour un plan
   calculé). Écart E3 de `DEMO.md`, atténué mais ouvert.
-- **Contournement** : nommer les tournées par leur camion. Ne se présente pas dans le déroulé actuel.
+- **Correction** : `GET /loadings` (et `PUT /trips/{id}/status`) renvoie `plan_display_label` et `plan_is_current`
+  pour chaque tournée, calculés comme pour l'écran Plan (L5) ; quand plusieurs plans sont publiés le même
+  jour, les écrans Chargement et Suivi affichent « Plan n° 1 du jour — version 1 · Publié, en vigueur » sur
+  chaque tournée et dans l'en-tête de la tournée ouverte. Tests : `test_E3_deux_plans_publies_en_version_1_distingues`
+  (back-end), « E3 : deux plans publiés en version 1… » (`loading.test.tsx`, `deliveries.test.tsx`).
 
-### L15-24 — L'écran Comparaison n'affiche pas la réserve « ressources inégales » (L14 × L7)
+### L15-24 — L'écran Comparaison n'affiche pas la réserve « ressources inégales » (L14 × L7) — corrigé le 11/12
 
 - **Étapes** : journée perturbée (`run_day.py --shortage --breakdown`), puis `load_demo.py demo_douala --ab` ;
   ouvrir **Comparaison A / B** (direction).
@@ -88,4 +92,6 @@ L15-21 est corrigé (11/12) ; les autres ne le sont pas et sont contournés dans
 - **Obtenu** : verdict « OBJECTIF ATTEINT −15,8 % » sans réserve ; seule la ligne « Camions mobilisés 4 / 3 »
   le laisse deviner. Le PDF porte bien « Réserve — … » avec le motif de la panne. Aucun usage de `warnings`
   ni de `equal_resources` dans `frontend/src/features/comparison/`. Écart E8 de `DEMO.md`.
-- **Contournement** : dire la réserve à l'oral ou montrer le PDF ; ou faire J5 sur un jour sans panne.
+- **Correction** : `VerdictBanner` affiche les `warnings` dans le bandeau du verdict (« Réserve — … », puis
+  chaque ressource avec son motif et son heure), en avertissement. Le verdict n'est pas modifié (L15-25 en
+  attente). Test : « E8 : affiche la réserve « ressources inégales »… » (`comparison.test.tsx`).
