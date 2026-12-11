@@ -10,6 +10,7 @@ import { ViolationsPanel } from "@/components/ViolationsPanel";
 import { fr } from "@/i18n/fr";
 import { usePublishAlerts, type AppAlert } from "@/lib/alerts";
 import { useCan, useCanSee } from "@/lib/auth/session";
+import { isV2Alert, v2AlertLink, v2AlertRule } from "@/lib/stock/alerts";
 import { formatDateLong, formatLocalTime } from "@/lib/format";
 import type { Violation } from "@/lib/types";
 import { useDay, withDay } from "@/lib/useDay";
@@ -24,6 +25,8 @@ import {
 } from "./api";
 import { ComputePanel, planLink } from "./ComputePanel";
 import { PlansTable } from "./PlansTable";
+import { ProjectionsPanel } from "./ProjectionsPanel";
+import { ReplanPanel } from "./ReplanPanel";
 import { EVENTS_PATH, RecentEvents } from "./RecentEvents";
 import { SummaryCards } from "./SummaryCards";
 
@@ -83,6 +86,16 @@ function buildAlerts(
   // La version restée en brouillon a son propre bandeau, en tête (voir `PendingDraftNotice`).
   const listed = (dashboard?.alerts ?? []).filter((alert) => alert.code !== PENDING_DRAFT);
   const alerts: DayAlert[] = listed.map((alert) => {
+    // Alertes de stock de l'addendum V2 : règle RS-xx, et lien vers la page Stocks où les traiter.
+    if (isV2Alert(alert)) {
+      return {
+        rule_code: v2AlertRule(alert.code),
+        severity: alert.severity,
+        message: `${t.v2.alertTitles[alert.code]} — ${alert.message}`,
+        trip_id: alert.trip_id,
+        to: v2AlertLink(alert, day),
+      };
+    }
     const context = [
       alert.trip_seq != null ? t.alerts.trip(alert.trip_seq) : null,
       alert.occurred_at ? formatLocalTime(alert.occurred_at) : null,
@@ -117,7 +130,7 @@ function buildAlerts(
 }
 
 export default function DayPage() {
-  const { day } = useDay();
+  const { day, today } = useDay();
   const canCompute = useCan("plan.write");
   const canWriteOrders = useCan("orders.write");
   const canWriteStocks = useCan("availability.stocks.write");
@@ -199,6 +212,10 @@ export default function DayPage() {
         canWriteOrders={canWriteOrders}
         canWriteStocks={canWriteStocks}
       />
+
+      {/* RJ-05 : une date future montre ce qui pèse déjà sur la journée. */}
+      {day > today && <ProjectionsPanel day={day} />}
+      <ReplanPanel day={day} canWrite={canWriteOrders} pastDay={day < today} />
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
         <ComputePanel

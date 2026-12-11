@@ -11,3 +11,4 @@ export * from "./referentials";
 export * from "./admin";
 export type { Refine, Schema, Schemas } from "./schemas";
 export type { components, operations, paths } from "./api.gen";
+export * from "./v2";

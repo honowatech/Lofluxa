@@ -155,4 +155,16 @@ export const deliveriesTexts = {
     plan_not_published: "Le plan de cette tournée n'est plus publié (nouvelle version en cours ou archivée).",
     forbidden: "Votre rôle ne permet pas cette action.",
   } as Record<string, string>,
+  /** Addendum V2 (lot V6) : produit à bord du camion de la tournée (RS-10 à RS-12). */
+  onBoard: {
+    title: "Produit à bord",
+    unsettled: (volume: string, n: number) =>
+      `Produit à bord non soldé : ${volume} dans ${n === 1 ? "1 compartiment" : `${n} compartiments`}. Choisissez son issue (RS-11) ; l'alerte demeure jusque-là (RS-12).`,
+    kept: (volume: string) =>
+      `${volume} restent à bord du camion (en transit) : livrables par une tournée suivante (RJ-03).`,
+    line: (position: number, product: string, volume: string, origin: string) =>
+      `C${position} ${product} ${volume} (origine ${origin})`,
+    settle: "Choisir l'issue",
+    stockPage: "Voir dans Stocks",
+  },
 } as const;

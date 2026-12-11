@@ -152,7 +152,7 @@ describe("connexion", () => {
 });
 
 describe("coquille", () => {
-  it("admin : les dix écrans de la spec §10, dans l'ordre, groupés", async () => {
+  it("admin : les dix écrans de la spec §10 et la page Stocks (addendum V2), dans l'ordre, groupés", async () => {
     loginAs("admin");
     renderApp("/journee");
     await screen.findByTestId("screen-day");
@@ -160,6 +160,7 @@ describe("coquille", () => {
       "Journée",
       "Commandes du jour",
       "Disponibilité du jour",
+      "Stocks",
       "Plan de tournées",
       "Journal des événements",
       "Chargement",
@@ -168,7 +169,7 @@ describe("coquille", () => {
       "Référentiels",
       "Administration",
     ]);
-    expect(SCREENS.map((screen) => screen.number)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(SCREENS.map((screen) => screen.number)).toEqual([2, 3, 4, 12, 5, 6, 7, 8, 9, 10, 11]);
     expect(within(nav()).getByRole("link", { name: "Journée" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("user-role")).toHaveTextContent("Administrateur");
   });
@@ -179,6 +180,7 @@ describe("coquille", () => {
       [
         "Journée",
         "Disponibilité du jour",
+        "Stocks",
         "Plan de tournées",
         "Journal des événements",
         "Chargement",
@@ -187,7 +189,14 @@ describe("coquille", () => {
     ],
     [
       "supply",
-      ["Journée", "Commandes du jour", "Disponibilité du jour", "Plan de tournées", "Journal des événements"],
+      [
+        "Journée",
+        "Commandes du jour",
+        "Disponibilité du jour",
+        "Stocks",
+        "Plan de tournées",
+        "Journal des événements",
+      ],
     ],
     [
       "manager",
@@ -195,6 +204,7 @@ describe("coquille", () => {
         "Journée",
         "Commandes du jour",
         "Disponibilité du jour",
+        "Stocks",
         "Plan de tournées",
         "Journal des événements",
         "Chargement",

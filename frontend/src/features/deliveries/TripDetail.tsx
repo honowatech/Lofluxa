@@ -20,6 +20,7 @@ import { withDay } from "@/lib/useDay";
 import { cn } from "@/lib/utils";
 
 import { useCloseTrip, type PlanTrip, type TripSummary } from "./api";
+import { OnBoardPanel } from "./OnBoardPanel";
 import { DelayBadge, StopCard } from "./StopCard";
 import { delaySeconds, isTimeHM, localTimeToUtc } from "./time";
 
@@ -148,6 +149,13 @@ export function TripDetail({
           {gate}
         </Notice>
       )}
+
+      <OnBoardPanel
+        truckId={trip.truck_id}
+        plate={trip.truck_plate ?? ""}
+        completed={trip.status === "completed"}
+        day={day}
+      />
 
       <ol className="flex flex-col gap-2">
         {stops.map((stop) => (

@@ -1,6 +1,5 @@
 /** Écran 6 — Journal des événements : fil horodaté de la journée, assistant de réaffectation, pénurie produit. */
 import {
-  ArrowLeftRight,
   ClipboardCheck,
   Droplets,
   Fuel,
@@ -13,6 +12,8 @@ import {
   UserX,
   Warehouse,
   Wrench,
+  Scale,
+  Siren,
   type LucideIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -31,6 +32,8 @@ import { useDay } from "@/lib/useDay";
 import { cn } from "@/lib/utils";
 
 import { useEvents, type EventOut, type ShortageStatus } from "./api";
+import { BreakdownWizard } from "./BreakdownWizard";
+import { RepairedDialog } from "./RepairedDialog";
 import { ImpactDialog } from "./ImpactDialog";
 import { ReassignDialog } from "./ReassignDialog";
 import { ShortageDialog } from "./ShortageDialog";
@@ -47,10 +50,10 @@ const TYPE_STYLE: Record<EventType, { icon: LucideIcon; tone: Tone }> = {
   replan: { icon: RefreshCw, tone: "info" },
   loading_recorded: { icon: Fuel, tone: "primary" },
   delivery_recorded: { icon: PackageCheck, tone: "primary" },
-  // Addendum V2 (styles provisoires, à affiner par le lot V6).
-  stock_count: { icon: ClipboardCheck, tone: "info" },
-  stock_receipt: { icon: Warehouse, tone: "info" },
-  on_board_outcome: { icon: ArrowLeftRight, tone: "warning" },
+  // Addendum V2.
+  stock_count: { icon: ClipboardCheck, tone: "primary" },
+  stock_receipt: { icon: Warehouse, tone: "success" },
+  on_board_outcome: { icon: Scale, tone: "warning" },
   truck_repaired: { icon: Wrench, tone: "success" },
 };
 const FALLBACK_STYLE = { icon: ClipboardCheck, tone: "neutral" as Tone };
@@ -165,6 +168,8 @@ export default function EventsPage() {
   const [reassignOpen, setReassignOpen] = useState(false);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [impactEventId, setImpactEventId] = useState<string | null>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [repairedOpen, setRepairedOpen] = useState(false);
 
   const all = useMemo(() => events.data ?? [], [events.data]);
   const counts = useMemo(() => {
@@ -209,10 +214,20 @@ export default function EventsPage() {
               </Button>
             )}
             {canWrite && (
-              <Button onClick={() => setReassignOpen(true)}>
-                <Truck aria-hidden />
-                {t.actions.reassign}
-              </Button>
+              <>
+                <Button variant="outline" onClick={() => setRepairedOpen(true)}>
+                  <Wrench aria-hidden />
+                  {t.actionsV2.repaired}
+                </Button>
+                <Button variant="outline" onClick={() => setReassignOpen(true)}>
+                  <Truck aria-hidden />
+                  {t.actions.reassign}
+                </Button>
+                <Button onClick={() => setBreakdownOpen(true)}>
+                  <Siren aria-hidden />
+                  {t.actionsV2.breakdown}
+                </Button>
+              </>
             )}
           </>
         }
@@ -274,6 +289,8 @@ export default function EventsPage() {
       </section>
 
       {canWrite && <ReassignDialog day={day} open={reassignOpen} onOpenChange={setReassignOpen} />}
+      {canWrite && <BreakdownWizard day={day} open={breakdownOpen} onOpenChange={setBreakdownOpen} />}
+      {canWrite && <RepairedDialog open={repairedOpen} onOpenChange={setRepairedOpen} />}
       {canDeclare && (
         <ShortageDialog
           day={day}
