@@ -35,6 +35,7 @@ from app.core.time import utcnow
 from app.events import onboard
 from app.events.models import Event
 from app.planning.models import ConstraintViolation, Plan
+from app.stock import service as stock_service
 from app.users.models import User
 
 ALERT_EVENT_TYPES = (EventType.TRUCK_BREAKDOWN, EventType.DRIVER_UNAVAILABLE, EventType.PRODUCT_SHORTAGE)
@@ -372,6 +373,8 @@ async def build_dashboard(session: AsyncSession, day: date) -> dict[str, Any]:
 
     # Addendum V2 (lot V4) : produit à bord non soldé (RS-12), jusqu'à son issue, même les jours suivants.
     alerts += await onboard.unsettled_alerts(session, day)
+    # Addendum V2 (lot V1) : écart d'inventaire au-delà du seuil (RS-02), réception en retard (RS-03).
+    alerts += await stock_service.stock_alerts(session, day)
 
     delays.sort(key=lambda d: -d["delay_s"])
     by_status = {status.value: 0 for status in TripStatus}

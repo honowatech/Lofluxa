@@ -392,3 +392,24 @@ async def test_arret_saute_non_repris_reste_dans_le_prevu(client, db, world, aut
     summary = response.json()["summary"]
     assert (summary["volume_planned_l"], summary["volume_delivered_l"]) == (18000.0, 12000.0)
     assert (summary["volume_skipped_l"], summary["volume_replanned_l"]) == (6000.0, 0.0)
+
+
+async def test_RS_02_ecart_d_inventaire_au_dela_du_seuil_en_alerte(client, db, world, auth_headers):
+    """Addendum V2 : l'écart d'un inventaire du jour au-delà de `stock_variance_alert_pct` est une alerte
+    du tableau de bord (`stock_variance`), comme le produit à bord non soldé (RS-12)."""
+    from decimal import Decimal
+
+    from app.stock import service as stock_service
+
+    product = world.products["SUPER"].id
+    await stock_service.record_count(db, world.depot.id, product, Decimal("50000"), at("05:00"))
+    await stock_service.record_count(db, world.depot.id, product, Decimal("40000"), at("06:00"))  # −20 %
+    await db.commit()
+
+    response = await client.get(
+        "/dashboard", params={"day": "2027-01-12"}, headers=await auth_headers("supply")
+    )
+    assert response.status_code == 200, response.text
+    alerts = [a for a in response.json()["alerts"] if a["code"] == "stock_variance"]
+    assert len(alerts) == 1 and alerts[0]["source"] == "stock"
+    assert alerts[0]["payload"]["variance_l"] == -10000
