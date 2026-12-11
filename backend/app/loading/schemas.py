@@ -110,6 +110,9 @@ class LoadingSummaryOut(BaseModel):
 class TripLoadingOut(BaseModel):
     """Une tournée vue du dépôt : libellés, heures, état de chargement, avancement des arrêts."""
 
+    # Addendum V2 : faux pour une tournée sans chargement au dépôt (RP-02, RP-03, RJ-03) — pas de bon.
+    loads_at_depot: bool = True
+
     id: uuid.UUID
     plan_id: uuid.UUID
     plan_version: int

@@ -124,6 +124,11 @@ INCIDENT_PHASE = {
     "keep_on_board": "soir",
 }
 BREAKDOWN_OPTIONS = ("reload_at_depot", "transfer_on_site", "repair_on_site", "loss")
+# Champs propres à une option, à défaut de `params` dans le scénario (RP-03 : délai ; RP-04 : motif).
+BREAKDOWN_DEFAULTS: dict[str, dict[str, Any]] = {
+    "repair_on_site": {"repair_delay_min": 90},
+    "loss": {"loss_reason": "Fuite sur la citerne (scénario multi-jours)"},
+}
 REPLAN_MODES = ("all", "urgent", "none")
 
 # Scénario intégré : trois jours sur `demo_douala` — reports, panne de plusieurs jours, arrêt sauté,
@@ -642,7 +647,7 @@ class DayRunner:
         option = incident.get("option", "reload_at_depot")
         if option == "reload_at_depot":
             result = await run_day.break_down(self.api, trip)
-        else:  # crochet V4 : corps de `docs/CONTRATS.md` §9.2, à vérifier à l'intégration
+        else:  # RP-02 à RP-04 (lot V4) : l'assistant donne la faisabilité et le camion de transbordement
             await run_day.load_and_depart(self.api, trip)
             delivered = await run_day.deliver_stop(self.api, trip["stops"][0])
             occurred = run_day._iso(run_day._ts(delivered["actual_departure_at"]) + timedelta(minutes=10))
@@ -651,10 +656,33 @@ class DayRunner:
                 "occurred_at": occurred,
                 "reason": "Panne (scénario multi-jours)",
                 "option": option,
+                **BREAKDOWN_DEFAULTS.get(option, {}),
                 **(incident.get("params") or {}),
             }
-            result = (await self.api.call("POST", "/events/truck-breakdown", "dispatcher", json=body)).json()
-        if option == "repair_on_site":
+            wizard = (
+                await self.api.call(
+                    "GET",
+                    "/events/breakdown-options",
+                    "dispatcher",
+                    params={"trip_id": trip["id"], "occurred_at": occurred},
+                )
+            ).json()
+            choice = next(o for o in wizard["options"] if o["option"] == option)
+            if option == "transfer_on_site" and "transfer_truck_id" not in body:
+                eligible = [c for c in choice["replacement_truck_candidates"] if c["eligible"]]
+                if eligible:
+                    body["transfer_truck_id"] = eligible[0]["truck_id"]
+            if not choice["available"] or (option == "transfer_on_site" and "transfer_truck_id" not in body):
+                # Option impossible : la panne est traitée par le rechargement au dépôt (RP-01).
+                why = choice.get("reason_unavailable") or "aucun camion de transbordement éligible"
+                self.log(f"→ Option {option} impossible ({why}) : rechargement au dépôt")
+                result = await run_day.declare_reload_breakdown(self.api, trip, occurred)
+                option = f"reload_at_depot, au lieu de {incident['option']} : {why}"
+            else:
+                result = (
+                    await self.api.call("POST", "/events/truck-breakdown", "dispatcher", json=body)
+                ).json()
+        if option.startswith("repair_on_site"):
             # RP-03 : dépanné sur place, le camion reprend sa tournée — ni période ni remise en service.
             self._note(
                 report, incident, "fait", f"{trip['truck_plate']} en panne ({option}), dépanné sur place"
@@ -701,7 +729,8 @@ class DayRunner:
                     report, incident, "sauté", "lots V4 / V1 non intégrés : issue du produit à bord absente"
                 )
                 continue
-            boards = await self.api.get_all("/stock/on-board", "dispatcher", unsettled="true")
+            evening_at = run_day._iso(local_midnight_utc(day) + timedelta(hours=20))  # soir du jour simulé
+            boards = await self.api.get_all("/stock/on-board", "dispatcher", unsettled="true", at=evening_at)
             if not boards:
                 self._note(report, incident, "sans objet", "aucun produit à bord non soldé ce soir")
                 continue

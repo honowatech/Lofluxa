@@ -192,6 +192,53 @@ async def test_RP_02_transbordement_sur_place_sans_passage_au_depot(
     assert sorted(float(x.planned_l) for x in copy.compartment_loads) == [6000, 8000]
 
 
+async def test_RP_02_tournee_de_transbordement_sans_bon_de_chargement(
+    client, auth_headers, world, published, spare, stock_v1, periods_v5
+):
+    """La tournée de transbordement ne passe pas au dépôt : un bon de chargement est refusé (il ferait
+    sortir du dépôt un produit déjà à bord) ; elle passe « chargée » puis « en cours » sans bon."""
+    headers = await auth_headers("dispatcher")
+    trip1 = await _broken_trip1(client, headers, published, world, stock_v1)
+    body = (
+        await client.post(
+            "/events/truck-breakdown",
+            json={
+                "trip_id": trip1["id"],
+                "option": "transfer_on_site",
+                "transfer_truck_id": str(spare.truck.id),
+                "location": LOCATION,
+                "occurred_at": iso(at(8, 0)),
+            },
+            headers=headers,
+        )
+    ).json()
+    new = trip_by_seq(body["plan"], 3)
+    assert new["loads_at_depot"] is False and new["transfer_at_start"] is True
+    assert (new["start_lat"], new["start_lon"]) == (LOCATION["lat"], LOCATION["lon"])
+
+    fleet = await auth_headers("fleet")
+    loading = {
+        "arrived_at": iso(at(8, 10)),
+        "started_at": iso(at(8, 15)),
+        "finished_at": iso(at(8, 40)),
+        "lines": [
+            {
+                "compartment_id": x["compartment_id"],
+                "product_id": x["product_id"],
+                "observed_l": x["planned_l"],
+                "observed_temp_c": 28,
+            }
+            for x in new["loads"]
+        ],
+    }
+    refused = await client.post(f"/trips/{new['id']}/loading", json=loading, headers=fleet)
+    assert refused.status_code == 409 and refused.json()["code"] == "no_depot_loading"
+    for status in ("at_depot", "loaded", "in_progress"):
+        response = await client.put(f"/trips/{new['id']}/status", json={"status": status}, headers=fleet)
+        assert response.status_code == 200, response.text
+    assert response.json()["loads_at_depot"] is False and response.json()["loading_recorded"] is False
+
+
 async def test_RP_02_compartiments_incompatibles_refus_explicite(
     client, db, auth_headers, world, published, spare, stock_v1, timing_v3, rules_v2
 ):

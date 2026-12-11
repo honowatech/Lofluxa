@@ -342,6 +342,7 @@ def trip_out(ctx: TripContext, labels: dict[uuid.UUID, tuple[str, bool]] | None 
         stops_done=sum(1 for stop in trip.stops if stop.status != StopStatus.PENDING),
         loading_recorded=ctx.loading is not None,
         loading=summary,
+        loads_at_depot=trip.loads_at_depot is not False,
     )
 
 
@@ -475,6 +476,13 @@ async def record_loading(
     """Crée le chargement de la tournée, ou le remplace s'il existe déjà (un seul par tournée)."""
     ctx = await load_trip_context(session, trip_id, lock=True)
     ensure_published(ctx.plan)
+    if ctx.trip.loads_at_depot is False:
+        # Addendum V2 (RP-02, RP-03, RJ-03) : le produit est déjà à bord, il ne sort pas du dépôt.
+        raise ConflictError(
+            "Cette tournée ne charge pas au dépôt (transbordement, reprise après dépannage ou produit gardé "
+            "à bord) : pas de bon de chargement.",
+            code="no_depot_loading",
+        )
     if ctx.trip.status not in LOADING_EDITABLE:
         raise ConflictError(
             f"Le chargement n'est plus modifiable : la tournée est {TRIP_STATUS_LABELS[ctx.trip.status]}.",
@@ -583,7 +591,8 @@ async def change_trip_status(
         )
 
     if target == TripStatus.LOADED:
-        if ctx.loading is None:
+        # Sans chargement au dépôt (addendum V2), « chargée » = produit à bord prêt à livrer, sans bon.
+        if ctx.loading is None and trip.loads_at_depot is not False:
             raise ConflictError(
                 "Le chargement doit être enregistré avant de passer la tournée à « chargée ».",
                 code="loading_missing",

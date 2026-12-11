@@ -265,6 +265,7 @@ def trip_out(trip: Trip, labels: Labels, violations: Counter | None = None) -> T
         )
 
     violations = violations or Counter()
+    start = latlon(trip.start_location)
     return TripOut(
         id=trip.id,
         seq=trip.seq,
@@ -297,6 +298,10 @@ def trip_out(trip: Trip, labels: Labels, violations: Counter | None = None) -> T
         stops=stops,
         loads=loads,
         compartments=all_compartments,
+        loads_at_depot=trip.loads_at_depot is not False,
+        transfer_at_start=bool(trip.transfer_at_start),
+        start_lat=start[0] if start else None,
+        start_lon=start[1] if start else None,
     )
 
 

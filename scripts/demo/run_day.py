@@ -225,6 +225,15 @@ async def load_and_depart(
     """Fleet : arrivée au dépôt, chargement, fiche PDF, « chargée », départ. Renvoie le chargement."""
     status = f"/trips/{trip['id']}/status"
     await api.call("PUT", status, "fleet", json={"status": "at_depot"})
+    if trip.get("loads_at_depot") is False:
+        # Addendum V2 : produit déjà à bord (transbordement, produit gardé de la veille) — pas de bon.
+        api.log(f"→ Tournée {trip['seq']} ({trip['truck_plate']}) : produit déjà à bord, pas de chargement")
+        await api.call("PUT", status, "fleet", json={"status": "loaded"})
+        depart = _ts(trip["planned_depart_at"]) + timedelta(minutes=10)
+        await api.call(
+            "PUT", status, "fleet", json={"status": "in_progress", "actual_depart_at": _iso(depart)}
+        )
+        return {}
     body = loading_body(trip, temperature, f"BC-{trip['seq']:04d}")
     loading = (await api.call("POST", f"/trips/{trip['id']}/loading", "fleet", json=body)).json()
     api.log(
@@ -380,6 +389,12 @@ async def break_down(api: DemoApi, trip: dict[str, Any], pdf_dir: Path | None = 
     first = trip["stops"][0]
     delivered = await deliver_stop(api, first)
     occurred = _iso(_ts(delivered["actual_departure_at"]) + timedelta(minutes=10))
+    return await declare_reload_breakdown(api, trip, occurred)
+
+
+async def declare_reload_breakdown(api: DemoApi, trip: dict[str, Any], occurred: str) -> dict[str, Any]:
+    """Panne de la tournée partie à `occurred` : rechargement au dépôt (RP-01) sur le premier camion de
+    remplacement éligible proposé par l'assistant."""
     options = (
         await api.call(
             "GET",

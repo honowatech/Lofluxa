@@ -1,4 +1,4 @@
-"""Premier scénario multi-jours de bout en bout (RJ-02, RJ-04, RJ-06, lot V5), sans stock V1.
+"""Premier scénario multi-jours de bout en bout (RJ-02, RJ-04, RJ-06), lots V1 à V5 intégrés.
 
 Trois jours consécutifs de `demo_douala` rejoués par l'enchaîneur `scripts/demo/run_days.py`, par l'API,
 avec le vrai moteur et les vraies règles :
@@ -8,10 +8,10 @@ avec le vrai moteur et les vraies règles :
 - jour 2 : le camion en panne reste indisponible (période RJ-02, pas seulement le jour de la panne) ; les
   commandes reportées et celles de l'arrêt sauté sont proposées « à replanifier » avec leur date
   d'origine, puis reprises sur le jour 2 ; un chauffeur est en congé pour la journée ;
+  inventaire avec écart (RS-02) ; panne dépannée sur place (RP-03) ;
 - jour 3 : le camion est de nouveau affectable, le chauffeur aussi.
 
-Les incidents de stock (inventaire, réception) et de produit à bord sont des crochets : sautés tant que
-les lots V1 et V4 ne sont pas intégrés, comme la vérification RS-06.
+Conservation du stock (RS-06) vérifiée après chaque étape de chaque jour.
 """
 
 from __future__ import annotations

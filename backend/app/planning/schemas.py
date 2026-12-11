@@ -175,6 +175,15 @@ class TripOut(BaseModel):
         default_factory=list,
         description="Tous les compartiments du camion, vides compris, dans l'ordre des positions.",
     )
+    # Addendum V2 : tournée hors dépôt (RP-02, RP-03, RJ-03).
+    loads_at_depot: bool = Field(
+        True,
+        description="Faux : ni attente ni chargement au dépôt (transbordement, reprise après dépannage, "
+        "produit gardé à bord) ; `loads` décrit alors le produit déjà à bord au départ.",
+    )
+    transfer_at_start: bool = Field(False, description="La tournée commence par un transbordement (RP-02).")
+    start_lat: float | None = Field(None, description="Point de départ hors dépôt ; nul = le dépôt.")
+    start_lon: float | None = None
 
 
 class UnservedOut(BaseModel):
