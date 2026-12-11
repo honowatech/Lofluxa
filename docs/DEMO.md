@@ -514,7 +514,8 @@ rouvert à l'écran ici).
 
 Tests : `backend/tests/e2e/test_acceptance.py` (un test par critère vérifiable automatiquement).
 Suite complète du back-end le 11/12/2026 (`uv run pytest`, tests lents compris) : **826 réussis, 1 ignoré**,
-aucun `xfail` (le défaut D8 est corrigé), en 6 min 04 s ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
+aucun `xfail` (le défaut D8 est corrigé), en 6 min 04 s (branche L15) ; après intégration de L10 le même jour :
+**827 réussis, 1 ignoré** (`rclone` absent) ; `uv run ruff check .` sans remarque. (21/11 : 773 tests,
 1 `xfail`.)
 
 | # | Critère | Vérifié ici | Reste à vérifier ailleurs | Preuve |
