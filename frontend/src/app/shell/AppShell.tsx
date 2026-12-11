@@ -15,6 +15,7 @@ import { AlertsButton } from "./AlertsButton";
 import { DaySelector } from "./DaySelector";
 import { usePendingDraftAlert } from "./pendingDraft";
 import { Sidebar } from "./Sidebar";
+import { useStockAlerts } from "./stockAlerts";
 import { UserMenu } from "./UserMenu";
 
 /** Alertes globales calculées par la coquille (indépendantes de l'écran affiché). */
@@ -22,6 +23,8 @@ function useGlobalAlerts() {
   const { alerts } = useDriverDocumentIssues(useCanSee("referentials"));
   usePublishAlerts("drivers-documents", alerts);
   usePublishAlerts("pending-draft", usePendingDraftAlert(useCanSee("plan")));
+  // Addendum V2 : produit à bord non soldé, écart d'inventaire, réception en retard (page Stocks).
+  usePublishAlerts("stock-v2", useStockAlerts(useCanSee("stock")));
 }
 
 export function AppShell() {

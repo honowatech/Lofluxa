@@ -154,4 +154,57 @@ export const dayTexts = {
     shellMissingStocks: (n: number) => plural(n, "stock dépôt non renseigné", "stocks dépôt non renseignés"),
     shellBlocking: (n: number) => plural(n, "alerte bloquante sur le plan", "alertes bloquantes sur le plan"),
   },
+  /** Addendum V2 (lot V6) : alertes de stock, projections d'une date future, commandes à replanifier. */
+  v2: {
+    alertTitles: {
+      on_board_unsettled: "Produit à bord non soldé",
+      stock_variance: "Écart d'inventaire",
+      receipt_overdue: "Réception prévue non confirmée",
+    } as Record<string, string>,
+    projections: {
+      title: (day: string) => `Projections du ${day}`,
+      hint: "Date future : ce qui pèse déjà sur la journée (RJ-05). Le plan de ce jour sera contrôlé sur le déplaçable projeté (RS-07, RJ-01).",
+      stockTitle: "Stock déplaçable projeté au début de la journée",
+      stockCaption: "Déplaçable projeté par dépôt et produit",
+      depot: "Dépôt",
+      product: "Produit",
+      movable: "Déplaçable projeté",
+      receipts: "Réceptions prévues ensuite",
+      notEntered: "Non renseigné",
+      stockEmpty: "Aucun stock connu.",
+      openStocks: "Détail dans Stocks",
+      resourcesTitle: "Ressources indisponibles ce jour",
+      trucks: "Camions",
+      drivers: "Chauffeurs",
+      none: "Aucune",
+      period: (from: string, to: string | null) =>
+        to ? `du ${from} au ${to}` : `depuis le ${from}, jusqu'à remise en service`,
+      openEnded: "fin ouverte",
+    },
+    replan: {
+      title: "Commandes à replanifier",
+      hint: "Commandes non servies, reportées ou au reliquat non livré, avec leur date d'origine (RJ-04). Une urgente reportée garde sa priorité.",
+      caption: "Commandes à replanifier",
+      station: "Station",
+      product: "Produit",
+      remaining: "Reste à servir",
+      origin: "Jour d'origine",
+      age: "Ancienneté",
+      ageDays: (n: number) => (n <= 1 ? `${n} jour` : `${n} jours`),
+      reason: "Motif",
+      priority: "Priorité",
+      selectAll: "Tout sélectionner",
+      select: (station: string) => `Sélectionner ${station}`,
+      submit: (n: number, day: string) =>
+        n === 0 ? `Reconfirmer sur le ${day}` : `Reconfirmer ${n} commande${n > 1 ? "s" : ""} sur le ${day}`,
+      confirmTitle: "Reconfirmer les commandes",
+      confirmBody: (n: number, day: string) =>
+        `${n} commande${n > 1 ? "s" : ""} ser${n > 1 ? "ont" : "a"} reconfirmée${n > 1 ? "s" : ""} sur le ${day} et entrer${n > 1 ? "ont" : "a"} dans le prochain calcul du plan.`,
+      done: (n: number, day: string) =>
+        `${n} commande${n > 1 ? "s" : ""} reconfirmée${n > 1 ? "s" : ""} sur le ${day}.`,
+      failed: "La reconfirmation a échoué",
+      empty: "Aucune commande à replanifier.",
+      pastDay: "Jour passé : la reconfirmation se fait sur aujourd'hui ou une date future.",
+    },
+  },
 } as const;

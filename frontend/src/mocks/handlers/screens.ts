@@ -20,12 +20,13 @@ import { http, HttpResponse, type HttpHandler, type RequestHandler } from "msw";
 
 import { createAvailabilityMocks } from "@/features/availability/mocks";
 import { comparisonHandlers } from "@/features/comparison/fixtures";
-import { createDayMocks } from "@/features/day/mocks";
+import { createDayMocks, mockDashboard } from "@/features/day/mocks";
 import { createDeliveryMocks } from "@/features/deliveries/mocks";
 import { createEventsScenario, eventsHandlers } from "@/features/events/mocks";
 import { createLoadingMocks } from "@/features/loading/mocks";
 import { createOrdersMocks } from "@/features/orders/mocks";
 import { makePlan, summaryOf } from "@/features/plan/testing/fixtures";
+import { createV2Mocks, withV2Alerts } from "@/mocks/handlers/v2";
 import { planApi, type PlanApiState } from "@/features/plan/testing/handlers";
 import { todayLocal } from "@/lib/format";
 
@@ -88,10 +89,16 @@ export function combineHandlers(handlers: readonly RequestHandler[]): HttpHandle
 export function createScreenHandlers(): HttpHandler[] {
   const today = todayLocal();
   const planState: PlanApiState = { plans: [makePlan()], calls: [] };
-  const day = createDayMocks({ plans: planState.plans.map(summaryOf) as never });
+  const v2 = createV2Mocks();
+  const day = createDayMocks({
+    plans: planState.plans.map(summaryOf) as never,
+    dashboard: withV2Alerts(mockDashboard(), v2.stock),
+  });
 
   return [
     combineHandlers([
+      // Addendum V2 (lot V6) : routes nouvelles du contrat §9.2 et extensions (panne à quatre options) d'abord.
+      ...v2.handlers,
       // Le journal d'abord : ses doublures filtrent `/events` par jour et paginent, celles de la Journée
       // (aperçu des derniers événements) répondent pour tout jour avec un total fixe.
       ...eventsHandlers(createEventsScenario(today)),

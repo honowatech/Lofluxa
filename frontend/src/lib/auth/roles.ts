@@ -23,6 +23,7 @@ export const SCREEN_IDS = [
   "comparison",
   "referentials",
   "administration",
+  "stock",
 ] as const;
 export type ScreenId = (typeof SCREEN_IDS)[number];
 
@@ -42,6 +43,8 @@ export const SCREEN_ROLES: Record<ScreenId, readonly Role[]> = {
   referentials: ["dispatcher", "manager", "admin"],
   // `manager` : journal d'audit en lecture seule (les autres onglets restent réservés à `admin`).
   administration: ["manager", "admin"],
+  // Stocks dans le temps (addendum V2) : lecture ouverte à tous.
+  stock: EVERYONE,
 };
 
 /** Droits d'écriture (spec §2). `admin` passe partout, `manager` est en lecture seule. */
@@ -61,6 +64,13 @@ export const CAPABILITIES = {
   "administration.write": [],
   /** Lecture du journal d'audit (F9.3). */
   "audit.read": ["manager"],
+  /*
+   * Addendum V2 (CONTRATS §9.2) — inventaires et réceptions : `availability.stocks.write` (supply).
+   * Annulation motivée d'un mouvement (RS-05) : dispatcher, Supply (et admin).
+   */
+  "stock.movements.cancel": ["dispatcher", "supply"],
+  /** Issue du produit à bord (RS-11), déclaration d'une panne à quatre options et remise en service (RP-06). */
+  "stock.onboard.write": ["dispatcher"],
 } as const satisfies Record<string, readonly Role[]>;
 export type Capability = keyof typeof CAPABILITIES;
 

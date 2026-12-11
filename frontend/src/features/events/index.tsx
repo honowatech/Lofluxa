@@ -10,6 +10,10 @@ import {
   Send,
   Truck,
   UserX,
+  Wrench,
+  Warehouse,
+  Scale,
+  Siren,
   type LucideIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -28,6 +32,8 @@ import { useDay } from "@/lib/useDay";
 import { cn } from "@/lib/utils";
 
 import { useEvents, type EventOut, type ShortageStatus } from "./api";
+import { BreakdownWizard } from "./BreakdownWizard";
+import { RepairedDialog } from "./RepairedDialog";
 import { ImpactDialog } from "./ImpactDialog";
 import { ReassignDialog } from "./ReassignDialog";
 import { ShortageDialog } from "./ShortageDialog";
@@ -44,6 +50,13 @@ const TYPE_STYLE: Record<EventType, { icon: LucideIcon; tone: Tone }> = {
   replan: { icon: RefreshCw, tone: "info" },
   loading_recorded: { icon: Fuel, tone: "primary" },
   delivery_recorded: { icon: PackageCheck, tone: "primary" },
+};
+/** Types d'événement de l'addendum V2, absents des types générés avant l'intégration. */
+const V2_STYLE: Record<string, { icon: LucideIcon; tone: Tone }> = {
+  stock_count: { icon: ClipboardCheck, tone: "primary" },
+  stock_receipt: { icon: Warehouse, tone: "success" },
+  on_board_outcome: { icon: Scale, tone: "warning" },
+  truck_repaired: { icon: Wrench, tone: "success" },
 };
 const FALLBACK_STYLE = { icon: ClipboardCheck, tone: "neutral" as Tone };
 const SHORTAGE_TONE: Record<ShortageStatus, Tone> = {
@@ -70,7 +83,7 @@ function EventRow({
   const enteredDay = todayLocal(new Date(event.created_at));
   const enteredTime = formatLocalTime(event.created_at);
   const enteredApart = enteredDay !== occurredDay || enteredTime !== formatLocalTime(event.occurred_at);
-  const style = TYPE_STYLE[event.type] ?? FALLBACK_STYLE;
+  const style = TYPE_STYLE[event.type] ?? V2_STYLE[event.type] ?? FALLBACK_STYLE;
   const Icon = style.icon;
   return (
     <li
@@ -101,7 +114,7 @@ function EventRow({
       <div className="flex flex-col items-start gap-1 pt-px">
         <Badge tone={style.tone}>
           <Icon className="size-3" aria-hidden />
-          {t.types[event.type] ?? event.type_label}
+          {t.types[event.type] ?? t.typesV2[event.type] ?? event.type_label}
         </Badge>
         {view.shortageStatus && (
           <Badge tone={SHORTAGE_TONE[view.shortageStatus]}>
@@ -156,6 +169,8 @@ export default function EventsPage() {
   const [reassignOpen, setReassignOpen] = useState(false);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [impactEventId, setImpactEventId] = useState<string | null>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [repairedOpen, setRepairedOpen] = useState(false);
 
   const all = useMemo(() => events.data ?? [], [events.data]);
   const counts = useMemo(() => {
@@ -197,10 +212,20 @@ export default function EventsPage() {
               </Button>
             )}
             {canWrite && (
-              <Button onClick={() => setReassignOpen(true)}>
-                <Truck aria-hidden />
-                {t.actions.reassign}
-              </Button>
+              <>
+                <Button variant="outline" onClick={() => setRepairedOpen(true)}>
+                  <Wrench aria-hidden />
+                  {t.actionsV2.repaired}
+                </Button>
+                <Button variant="outline" onClick={() => setReassignOpen(true)}>
+                  <Truck aria-hidden />
+                  {t.actions.reassign}
+                </Button>
+                <Button onClick={() => setBreakdownOpen(true)}>
+                  <Siren aria-hidden />
+                  {t.actionsV2.breakdown}
+                </Button>
+              </>
             )}
           </>
         }
@@ -262,6 +287,8 @@ export default function EventsPage() {
       </section>
 
       {canWrite && <ReassignDialog day={day} open={reassignOpen} onOpenChange={setReassignOpen} />}
+      {canWrite && <BreakdownWizard day={day} open={breakdownOpen} onOpenChange={setBreakdownOpen} />}
+      {canWrite && <RepairedDialog open={repairedOpen} onOpenChange={setRepairedOpen} />}
       {canDeclare && (
         <ShortageDialog
           day={day}

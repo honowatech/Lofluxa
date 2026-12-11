@@ -6,6 +6,7 @@ import { eventsTexts } from "./screens/events";
 import { loadingTexts } from "./screens/loading";
 import { ordersTexts } from "./screens/orders";
 import { planTexts } from "./screens/plan";
+import { stockTexts } from "./screens/stock";
 
 /**
  * Tous les textes de l'interface, en français (spec §8.4).
@@ -106,6 +107,7 @@ export const fr = {
       comparison: "Comparaison A / B",
       referentials: "Référentiels",
       administration: "Administration",
+      stock: "Stocks",
     },
     collapse: "Réduire le menu",
     expand: "Déployer le menu",
@@ -681,6 +683,7 @@ export const fr = {
     loading: loadingTexts,
     deliveries: deliveriesTexts,
     comparison: comparisonTexts,
+    stock: stockTexts,
   },
 } as const;
 

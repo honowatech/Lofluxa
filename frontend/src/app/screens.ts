@@ -14,6 +14,7 @@ import {
   Route,
   Settings,
   Siren,
+  Warehouse,
   type LucideIcon,
 } from "lucide-react";
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
@@ -59,6 +60,14 @@ export const SCREENS: ScreenDef[] = [
     icon: CalendarClock,
     group: "preparation",
     component: lazy(() => import("@/features/availability")),
+  },
+  {
+    id: "stock",
+    number: 12,
+    path: "/stocks",
+    icon: Warehouse,
+    group: "preparation",
+    component: lazy(() => import("@/features/stock")),
   },
   {
     id: "plan",
