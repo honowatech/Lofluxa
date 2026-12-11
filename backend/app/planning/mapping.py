@@ -23,7 +23,7 @@ from sqlalchemy.orm import selectinload
 
 from app.availability import service as availability_service
 from app.core.config import get_config
-from app.core.enums import PlanKind, PlanStatus, StopStatus
+from app.core.enums import PlanKind, PlanStatus, StopStatus, TripStatus
 from app.core.geo import latlon, point
 from app.core.time import hm_to_seconds, opening_windows, seconds_to_utc, utc_to_seconds
 from app.orders.models import Order
@@ -47,6 +47,7 @@ from app.planning.domain import (
 )
 from app.planning.engine import distance_matrix
 from app.planning.models import Plan, Stop, StopDelivery, Trip, TripCompartmentLoad
+from app.planning.violations.rules import LOADED_TRIP_STATUSES
 from app.referentials.models import Depot, Driver, Product, Station, Truck
 from app.stock import service as stock_service
 
@@ -201,6 +202,8 @@ def trip_to_domain(row: Trip, day: date, tz_name: str) -> TripD:
         locked=row.locked,
         ref=str(row.id),
         **departure_to_domain(row),
+        # RM-08 V2 (lot V2 Règles) : une tournée chargée ne prend plus rien au stock déplaçable.
+        loaded=TripStatus(row.status) in LOADED_TRIP_STATUSES,
     )
 
 
@@ -569,16 +572,10 @@ async def assemble_problem(
             session, day, params, depots_d, [str(p.id) for p in products], exclude_root_id=exclude_root_id
         )
         on_board, positions = await on_board_inputs(session, day, params)
-    if stocks is None:
-        # Module de stock V1 non livré, ou rejeu : stock saisi du jour (comportement MVP).
+    else:
+        # Rejeu : stock saisi du jour, sans projection (comportement MVP).
         current = await availability_service.current_depot_stocks(session, day)
         stocks = {(str(d), str(p)): float(row.available_l) for (d, p), row in current.items()}
-        if net_of_published:
-            # Stock restant = stock saisi − volumes des autres plans publiés du jour (RM-08).
-            committed = await committed_depot_volumes(session, day, exclude_root_id=exclude_root_id)
-            for key, volume in committed.items():
-                if key in stocks:
-                    stocks[key] = max(stocks[key] - volume, 0.0)
 
     return PlanningProblem(
         day=day,
@@ -628,39 +625,34 @@ async def projected_depot_stocks(
     product_ids: list[str],
     *,
     exclude_root_id: uuid.UUID | None = None,
-) -> dict[tuple[str, str], float] | None:
+) -> dict[tuple[str, str], float]:
     """Déplaçable projeté disponible pour le plan, par (dépôt, produit) (RS-07, RS-09) :
     `stock.projected_movable(..., exclude_plan_ids={lignée du plan})` au départ du premier chargement
     possible du jour. Prudence : on retient le plus petit de cette valeur et de celle de la fin du jour
     (chargements des autres plans plus tard dans la journée ; réception qui arrive après le premier
-    chargement) — question V3-1. Couple absent = stock non renseigné (avertissement RM-08).
-
-    `None` tant que le module de stock (lot V1) n'est pas livré : l'appelant garde le calcul MVP."""
+    chargement) — question V3-1. Couple absent = stock non renseigné (avertissement RM-08)."""
     lineage = await lineage_plan_ids(session, exclude_root_id)
     tz_name = params.timezone
     stocks: dict[tuple[str, str], float] = {}
-    try:
-        for depot in depots:
-            first = first_loading_departure_s(depot, params)
-            moments = [to_utc(day, DAY_S, tz_name)]
-            if first is not None:
-                moments.insert(0, to_utc(day, first, tz_name))
-            for product_id in product_ids:
-                values = [
-                    await stock_service.projected_movable(
-                        session,
-                        uuid.UUID(depot.id),
-                        uuid.UUID(product_id),
-                        at,
-                        exclude_plan_ids=set(lineage),
-                    )
-                    for at in moments
-                ]
-                known = [float(v) for v in values if v is not None]
-                if known:
-                    stocks[(depot.id, product_id)] = max(0.0, min(known))
-    except NotImplementedError:
-        return None
+    for depot in depots:
+        first = first_loading_departure_s(depot, params)
+        moments = [to_utc(day, DAY_S, tz_name)]
+        if first is not None:
+            moments.insert(0, to_utc(day, first, tz_name))
+        for product_id in product_ids:
+            values = [
+                await stock_service.projected_movable(
+                    session,
+                    uuid.UUID(depot.id),
+                    uuid.UUID(product_id),
+                    at,
+                    exclude_plan_ids=set(lineage),
+                )
+                for at in moments
+            ]
+            known = [float(v) for v in values if v is not None]
+            if known:
+                stocks[(depot.id, product_id)] = max(0.0, min(known))
     return stocks
 
 
@@ -669,12 +661,8 @@ async def on_board_inputs(
 ) -> tuple[dict[str, list[CompartmentLoadD]], dict[str, tuple[float, float]]]:
     """Produit à bord en début de journée, par camion (RJ-03), et position connue de chaque camion
     concerné : le dépôt de la dernière tournée qui a porté le produit (le camion y est rentré), à
-    défaut son dépôt d'origine (« dépôt de rattachement », question V3-2). Vide tant que le module de
-    stock (lot V1) n'est pas livré."""
-    try:
-        lines = await stock_service.on_board(session, to_utc(day, params.day_start_s, params.timezone))
-    except NotImplementedError:
-        return {}, {}
+    défaut son dépôt d'origine (« dépôt de rattachement », question V3-2)."""
+    lines = await stock_service.on_board(session, to_utc(day, params.day_start_s, params.timezone))
     if not lines:
         return {}, {}
     trip_ids = {line.trip_id for line in lines if line.trip_id is not None}

@@ -110,6 +110,8 @@ Posé par la session principale le 11/12/2026 ; aucun lot V ne modifie cette sec
   - `TripD.start_location: (lat, lon) | None` — départ hors dépôt (RP-02, RP-03, RJ-03) ; `None` = dépôt ;
   - `TripD.loads_at_depot: bool = True` — `False` : ni attente ni chargement au dépôt (RP-02, reprise RP-03) ;
   - `TripD.on_board: list[CompartmentLoadD]` — produit déjà à bord au départ, en plus de `loads` ;
+  - `TripD.loaded: bool = False` — chargement fait (statuts `loaded`, `in_progress`, `completed`,
+    `rules.LOADED_TRIP_STATUSES`), rempli par `mapping.trip_to_domain` : ne compte plus dans RM-08 V2 (ajout du lot V2) ;
   - `PlanningProblem.depot_stocks` = **déplaçable projeté** disponible pour le plan (RS-09) ;
   - `PlanningProblem.on_board: {truck_id: [CompartmentLoadD]}` et `truck_positions: {truck_id: (lat, lon)}`.
   Chronologie d'une tournée hors dépôt : `start_s` = arrivée au point de départ ; `depart_s` = `start_s`
@@ -178,7 +180,8 @@ Alertes nouvelles (Journée, tableau de bord, cloche) : `on_board_unsettled` (RS
   tournées `seq` > 9000, transmises sans livraisons). Repli MVP tant que les gabarits V1 lèvent
   `NotImplementedError`, et pour un rejeu (`net_of_published=False`).
 - RM-08 V2 (`rules.py`, lot V2) ne compte que les livraisons des tournées dont le chargement n'est pas fait ;
-  RM-05/06/07 comptent `loads` + `on_board`.
+  RM-05/06/07 comptent `loads` + `on_board`. Calcul partagé avec l'alerte de pénurie :
+  `rules.depot_pending_volumes(trip)` et `rules.depot_stock_coverage(demands)` (`docs/questions/v2-regles.md`).
 - Alerte de pénurie (`app/events/shortage.py`, lot V2) : même calcul via `projected_movable`.
 - Pannes (lot V4) → `stock.settle_on_board` / `record_movement(transfer|loss)` ; indisponibilité RP-06 via
   `app/availability/periods.py` (lot V5) : `open_period(resource, id, start, reason, event_id)` /

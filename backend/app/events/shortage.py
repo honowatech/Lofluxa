@@ -1,17 +1,20 @@
-"""Produit indisponible au dépôt (F6.3) — lot L10.
+"""Produit indisponible au dépôt (F6.3, alerte de pénurie RS-08) — lots L10 puis V2.
 
-Déroulé : Supply déclare le nouveau stock (`declare`) → le système historise la saisie, signale les
-tournées impactées et leurs options → le dispatcher décide tournée par tournée (`resolve`) :
-réduire les volumes, reporter des commandes (`postponed`) ou changer de dépôt. Chaque décision
-modifie une nouvelle version du plan (RM-18), recontrôlée par les règles (RM-08 comprise).
+Déroulé : Supply saisit le stock (`declare`) → le système l'enregistre comme **inventaire du stock
+déplaçable** (RS-01), signale les tournées impactées et leurs options → le dispatcher décide tournée par
+tournée (`resolve`) : réduire les volumes, reporter des commandes (`postponed`) ou changer de dépôt.
+Chaque décision modifie une nouvelle version du plan (RM-18), recontrôlée par les règles (RM-08 comprise).
 
-Lecture du stock (voir docs/questions/l10-evenements.md) : `new_available_l` est le stock total du
-jour pour (dépôt, produit), comme en F2.1 et dans RM-08. Ce qui est déjà chargé en est déduit :
-stock restant = nouveau stock − volume des tournées déjà chargées (volume planifié au chargement
-quand une panne a depuis retiré les livraisons de la tournée : ce qui a quitté le dépôt n'y est
-plus, question L10-1). Les tournées non chargées sont
-servies dans l'ordre de leur heure de départ ; celles que le stock restant ne couvre plus
-entièrement sont « impactées ».
+Calcul (addendum V2, `docs/SPEC_V2_Stock_Temps.md` §3) — le même que RM-08 V2 :
+  - `new_available_l` est le stock **déplaçable** constaté : il ne compte jamais le produit déjà chargé
+    (en transit, y compris dans un camion en panne). Une saisie n'est donc jamais refusée parce qu'elle
+    est inférieure à ce qui est déjà chargé (l'ancien refus `stock_below_loaded` est supprimé) ;
+  - les tournées pas encore chargées (`rules.depot_pending_volumes`) sont prises dans l'ordre de leur
+    heure d'arrivée au dépôt ; chacune dispose du **déplaçable projeté** à cette heure
+    (`stock.projected_movable`, RS-07 : réceptions prévues avant cette heure comprises, chargements des
+    autres plans publiés déduits) diminué de ce que les tournées précédentes ont pris
+    (`rules.depot_stock_coverage`) ; celles qu'il ne couvre plus en entier sont « impactées ».
+`loaded_l` (volume des tournées du jour déjà chargées à ce dépôt) n'est plus qu'une information.
 """
 
 from __future__ import annotations
@@ -19,14 +22,13 @@ from __future__ import annotations
 import math
 import uuid
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.availability import service as availability_service
 from app.core.enums import EventType, PlanKind, PlanStatus, StopStatus, TripStatus, UnservedReason
 from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.core.settings_store import get_setting
@@ -46,27 +48,29 @@ from app.events.schemas import (
 from app.loading.models import Loading, LoadingLine
 from app.orders import service as orders_service
 from app.orders.models import Order
+from app.planning import mapping
 from app.planning import service as planning_service
 from app.planning.checking import load_plan, log_event
 from app.planning.models import Plan, Trip, UnservedOrder
+from app.planning.violations import rules
 from app.referentials.models import Depot, Driver, Product, Station, Truck
+from app.stock import service as stock_service
 from app.users.models import User
 
 _EPSILON_L = 0.01
-# Tournée dont le produit a déjà quitté le dépôt (ou y est en cours de chargement enregistré).
-_LOADED = (TripStatus.LOADED, TripStatus.IN_PROGRESS, TripStatus.COMPLETED)
 
 
 @dataclass
 class Analysis:
-    stock_total_l: float
-    loaded_l: float = 0.0
+    stock_total_l: float  # déplaçable constaté (dernier inventaire, RS-01)
+    loaded_l: float = 0.0  # information : déjà chargé à ce dépôt par les tournées du jour (en transit)
     planned_unloaded_l: float = 0.0
     impacted: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def remaining_l(self) -> float:
-        return round(max(self.stock_total_l - self.loaded_l, 0.0), 2)
+        """Déplaçable disponible pour les tournées pas encore chargées : le chargé n'en fait plus partie."""
+        return round(max(self.stock_total_l, 0.0), 2)
 
     @property
     def shortfall_l(self) -> float:
@@ -75,6 +79,53 @@ class Analysis:
 
 def _volume(trip: Trip, product_id: uuid.UUID) -> float:
     return float(sum(d.planned_l for s in trip.stops for d in s.deliveries if d.product_id == product_id))
+
+
+# --------------------------------------------------------------------------- accès au stock (lot V1)
+
+
+class _MovableSource:
+    """Déplaçable projeté d'un jour, avec cache par (dépôt, produit, heure)."""
+
+    def __init__(self, session: AsyncSession, day: date, exclude_plan_ids: set[uuid.UUID]) -> None:
+        self.session = session
+        self.day = day
+        self.exclude = exclude_plan_ids
+        self._cache: dict[tuple[uuid.UUID, uuid.UUID, datetime], float | None] = {}
+
+    async def projected(self, depot_id: uuid.UUID, product_id: uuid.UUID, at: datetime) -> float | None:
+        """RS-07 via `stock.projected_movable` (fonction unique de RM-08 V2, RS-08 et du moteur)."""
+        key = (depot_id, product_id, at)
+        if key not in self._cache:
+            value = await stock_service.projected_movable(
+                self.session, depot_id, product_id, at, exclude_plan_ids=self.exclude
+            )
+            self._cache[key] = None if value is None else float(value)
+        return self._cache[key]
+
+
+async def _movable_now(
+    session: AsyncSession, day: date, depot_id: uuid.UUID, product_id: uuid.UUID, at: datetime
+) -> float | None:
+    """Déplaçable constaté à `at` (sans réception prévue), `None` si aucun inventaire."""
+    view = await stock_service.depot_stock(session, depot_id, product_id, at)
+    return None if view.movable_l is None else float(view.movable_l)
+
+
+async def _record_count(
+    session: AsyncSession,
+    day: date,
+    depot_id: uuid.UUID,
+    product_id: uuid.UUID,
+    movable_l: float,
+    occurred_at: datetime,
+    user_id: uuid.UUID,
+) -> None:
+    """Inventaire du déplaçable (RS-01) ; l'écart d'inventaire (RS-02) est tenu par le module stock."""
+    await stock_service.record_count(session, depot_id, product_id, Decimal(str(movable_l)), occurred_at)
+
+
+# --------------------------------------------------------------------------- analyse
 
 
 async def current_plans(session: AsyncSession, day: date, *, prefer_draft: bool) -> list[Plan]:
@@ -99,9 +150,21 @@ async def current_plans(session: AsyncSession, day: date, *, prefer_draft: bool)
     return plans
 
 
+async def _lineage_plan_ids(session: AsyncSession, plans: list[Plan]) -> set[uuid.UUID]:
+    """Toutes les versions des lignées examinées : leurs chargements sont comptés ici, tournée par
+    tournée, et ne doivent pas être déduits une seconde fois par la projection (RS-07)."""
+    roots = {p.root_plan_id or p.id for p in plans}
+    if not roots:
+        return set()
+    rows = await session.execute(select(Plan.id).where(func.coalesce(Plan.root_plan_id, Plan.id).in_(roots)))
+    return set(rows.scalars())
+
+
 async def _loaded_trip_ids(session: AsyncSession, plans: list[Plan]) -> set[uuid.UUID]:
+    """Tournées dont le chargement est fait : statut `LOADED_TRIP_STATUSES` (comme RM-08 V2), ou bon de
+    chargement déjà enregistré (le produit a quitté le déplaçable, mouvement `loading`)."""
     trips = [t for p in plans for t in p.trips]
-    loaded = {t.id for t in trips if t.status in _LOADED}
+    loaded = {t.id for t in trips if TripStatus(t.status) in rules.LOADED_TRIP_STATUSES}
     ids = [t.id for t in trips if t.id not in loaded]
     if ids:
         rows = await session.execute(select(Loading.trip_id).where(Loading.trip_id.in_(ids)))
@@ -109,19 +172,29 @@ async def _loaded_trip_ids(session: AsyncSession, plans: list[Plan]) -> set[uuid
     return loaded
 
 
-async def _loaded_volumes(
-    session: AsyncSession, plans: list[Plan], product_id: uuid.UUID
-) -> dict[uuid.UUID, float]:
-    """Volume du produit parti (ou en partance) du dépôt pour chaque tournée chargée.
-
-    C'est le volume planifié de la tournée (L10-15), mais une tournée chargée a pu perdre ses
-    livraisons depuis : après une panne (RM-19), les arrêts non livrés partent sur la tournée de
-    remplacement, qui recharge au dépôt (L10-1), tandis que le produit chargé reste dans le camion en
-    panne. Le volume planifié au moment du chargement (`loading_lines.planned_l`) est donc retenu
-    quand il est supérieur : ce qui a quitté le dépôt n'y est plus (valeur prudente, L10-1).
-    """
+async def _pending_volumes(
+    session: AsyncSession, plans: list[Plan], day: date, product_id: uuid.UUID
+) -> tuple[dict[uuid.UUID, float], set[uuid.UUID]]:
+    """Volume du produit que chaque tournée doit encore prendre au déplaçable de son dépôt (même
+    définition que RM-08 V2 : `rules.depot_pending_volumes`), et les tournées déjà chargées."""
     loaded = await _loaded_trip_ids(session, plans)
-    volumes = {t.id: _volume(t, product_id) for p in plans for t in p.trips if t.id in loaded}
+    tz_name = await get_setting(session, "timezone")
+    pending: dict[uuid.UUID, float] = {}
+    for plan in plans:
+        for trip in plan.trips:
+            domain_trip = mapping.trip_to_domain(trip, day, tz_name)
+            domain_trip.loaded = domain_trip.loaded or trip.id in loaded
+            volume = rules.depot_pending_volumes(domain_trip).get(str(product_id), 0.0)
+            if volume > 0:
+                pending[trip.id] = volume
+    return pending, loaded
+
+
+async def _loaded_out_l(session: AsyncSession, trips: list[Trip], product_id: uuid.UUID) -> float:
+    """Information : volume du produit sorti du dépôt par les tournées déjà chargées — le plus grand du
+    volume planifié actuel et du volume planifié au chargement (`loading_lines.planned_l`), car une
+    tournée chargée a pu perdre ses livraisons depuis (panne, RM-19) : ce produit est en transit."""
+    volumes = {t.id: _volume(t, product_id) for t in trips}
     if volumes:
         rows = await session.execute(
             select(Loading.trip_id, func.sum(LoadingLine.planned_l))
@@ -132,7 +205,7 @@ async def _loaded_volumes(
         for trip_id, at_loading in rows.all():
             if at_loading is not None:
                 volumes[trip_id] = max(volumes[trip_id], float(at_loading))
-    return volumes
+    return round(sum(volumes.values()), 2)
 
 
 async def _labels(session: AsyncSession, model: type, ids: set) -> dict:
@@ -143,6 +216,11 @@ async def _labels(session: AsyncSession, model: type, ids: set) -> dict:
     return {row.id: row for row in rows.scalars()}
 
 
+def _loading_time(trip: Trip, fallback: datetime) -> datetime:
+    """Heure du chargement d'une tournée pour la projection : arrivée prévue au dépôt."""
+    return trip.planned_start_at or fallback
+
+
 async def analyse(
     session: AsyncSession,
     plans: list[Plan],
@@ -151,34 +229,42 @@ async def analyse(
     product_id: uuid.UUID,
     stock_total_l: float,
 ) -> Analysis:
-    """Tournées impactées : volume prévu > stock restant, compte tenu de ce qui est déjà chargé."""
+    """Tournées impactées (RS-08, même calcul que RM-08 V2) : chaque tournée pas encore chargée prend,
+    dans l'ordre de son arrivée au dépôt, le déplaçable projeté à cette heure moins ce que les
+    précédentes ont pris. `stock_total_l` : déplaçable constaté (affiché ; repli si aucune projection)."""
     analysis = Analysis(stock_total_l=stock_total_l)
-    loaded = await _loaded_volumes(session, plans, product_id)
+    now = utcnow()
+    pending, loaded = await _pending_volumes(session, plans, day, product_id)
+    source = _MovableSource(session, day, await _lineage_plan_ids(session, plans))
     waiting: list[tuple[Plan, Trip, float]] = []
     planned_by_depot: dict[uuid.UUID, float] = {}
+    gone: list[Trip] = []
     for plan in plans:
         for trip in plan.trips:
-            volume = loaded.get(trip.id, _volume(trip, product_id))
+            if trip.id in loaded:
+                if trip.depot_id == depot_id:
+                    gone.append(trip)
+                continue
+            volume = pending.get(trip.id, 0.0)
             if volume <= 0:
                 continue
             planned_by_depot[trip.depot_id] = planned_by_depot.get(trip.depot_id, 0.0) + volume
-            if trip.depot_id != depot_id:
-                continue
-            if trip.id in loaded:
-                analysis.loaded_l += volume
-            else:
+            if trip.depot_id == depot_id:
                 waiting.append((plan, trip, volume))
-    analysis.loaded_l = round(analysis.loaded_l, 2)
+    analysis.loaded_l = await _loaded_out_l(session, gone, product_id)
     analysis.planned_unloaded_l = round(sum(v for _, _, v in waiting), 2)
 
     waiting.sort(key=lambda x: (x[1].planned_start_at is None, x[1].planned_start_at, x[1].seq))
-    short: list[tuple[Plan, Trip, float, float]] = []
-    left = analysis.remaining_l
-    for plan, trip, volume in waiting:
-        covered = round(min(volume, max(left, 0.0)), 2)
-        left -= volume
-        if volume - covered > _EPSILON_L:
-            short.append((plan, trip, volume, covered))
+    demands = []
+    for _, trip, volume in waiting:
+        available = await source.projected(depot_id, product_id, _loading_time(trip, now))
+        demands.append((volume, stock_total_l if available is None else available))
+    covered_by_trip = rules.depot_stock_coverage(demands)
+    short = [
+        (plan, trip, volume, round(covered, 2))
+        for (plan, trip, volume), covered in zip(waiting, covered_by_trip, strict=True)
+        if volume - covered > _EPSILON_L
+    ]
     if not short:
         return analysis
 
@@ -199,12 +285,12 @@ async def analyse(
         .scalars()
         .all()
     )
-    stocks = await availability_service.current_depot_stocks(session, day)
     for plan, trip, volume, covered in short:
         alternatives = []
         for depot in depots:
-            entry = stocks.get((depot.id, product_id))
-            available = float(entry.available_l) if entry is not None else None
+            # Dépôt de repli : déplaçable projeté à l'heure de la tournée, moins ce que les tournées pas
+            # encore chargées des plans examinés y prennent déjà.
+            available = await source.projected(depot.id, product_id, _loading_time(trip, now))
             planned = round(planned_by_depot.get(depot.id, 0.0), 2)
             remaining = round(available - planned, 2) if available is not None else None
             alternatives.append(
@@ -212,7 +298,7 @@ async def analyse(
                     "depot_id": str(depot.id),
                     "code": depot.code,
                     "name": depot.name,
-                    "available_l": available,
+                    "available_l": None if available is None else round(available, 2),
                     "planned_l": planned,
                     "remaining_l": remaining,
                     "sufficient": remaining >= volume - _EPSILON_L if remaining is not None else None,
@@ -300,26 +386,19 @@ async def declare(session: AsyncSession, payload: ProductShortageIn, user: User)
     day = payload.day or to_local(utcnow(), await get_setting(session, "timezone")).date()
     new_l = round(float(payload.new_available_l), 2)
 
+    occurred_at = payload.occurred_at or utcnow()
+
+    # Inventaire du déplaçable (RS-01) : jamais refusé, même inférieur au déjà chargé (RS-08).
+    previous_l = await _movable_now(session, day, depot.id, product.id, occurred_at)
+    await _record_count(session, day, depot.id, product.id, new_l, occurred_at, user.id)
     plans = await current_plans(session, day, prefer_draft=False)
     analysis = await analyse(session, plans, day, depot.id, product.id, new_l)
-    if new_l < analysis.loaded_l - _EPSILON_L:
-        raise ValidationAppError(
-            f"Stock incohérent : {fmt_l(analysis.loaded_l)} de {product.code} ont déjà été chargés au "
-            f"dépôt {depot.code} aujourd'hui. Saisissez le stock total du jour (déjà chargé + restant).",
-            code="stock_below_loaded",
-            details=[{"field": "new_available_l", "loaded_l": analysis.loaded_l}],
-        )
-    previous = (await availability_service.current_depot_stocks(session, day)).get((depot.id, product.id))
-    previous_l = float(previous.available_l) if previous is not None else None
-    await availability_service.record_depot_stock(
-        session, depot_id=depot.id, product_id=product.id, day=day, available_l=new_l, user_id=user.id
-    )
 
     status = "open" if analysis.impacted else "no_impact"
     before = fmt_l(previous_l) if previous_l is not None else "non renseigné"
     summary = (
-        f"Stock de {product.code} au dépôt {depot.code} : {before} → {fmt_l(new_l)} "
-        f"(déjà chargé {fmt_l(analysis.loaded_l)}, reste {fmt_l(analysis.remaining_l)} pour "
+        f"Stock déplaçable de {product.code} au dépôt {depot.code} : {before} → {fmt_l(new_l)} "
+        f"(hors produit déjà chargé : {fmt_l(analysis.loaded_l)} en transit ou livré ; "
         f"{fmt_l(analysis.planned_unloaded_l)} encore à charger). "
     )
     if analysis.impacted:
@@ -356,7 +435,7 @@ async def declare(session: AsyncSession, payload: ProductShortageIn, user: User)
             "related_trip_ids": [item["trip_id"] for item in analysis.impacted],
             "resolutions": [],
         },
-        occurred_at=payload.occurred_at or utcnow(),
+        occurred_at=occurred_at,
         actor_id=user.id,
     )
     session.add(event)
@@ -379,11 +458,12 @@ async def _shortage_event(session: AsyncSession, event_id: uuid.UUID, *, lock: b
 
 
 async def _live(session: AsyncSession, payload: dict[str, Any]) -> Analysis:
-    """État courant de la pénurie : stock qui fait foi maintenant, versions en préparation comprises."""
+    """État courant de la pénurie : déplaçable constaté maintenant (dernier inventaire), versions en
+    préparation comprises."""
     day = date.fromisoformat(payload["day"])
     depot_id, product_id = uuid.UUID(payload["depot_id"]), uuid.UUID(payload["product_id"])
-    entry = (await availability_service.current_depot_stocks(session, day)).get((depot_id, product_id))
-    stock = float(entry.available_l) if entry is not None else float(payload["new_available_l"])
+    movable = await _movable_now(session, day, depot_id, product_id, utcnow())
+    stock = movable if movable is not None else float(payload["new_available_l"])
     plans = await current_plans(session, day, prefer_draft=True)
     return await analyse(session, plans, day, depot_id, product_id, stock)
 

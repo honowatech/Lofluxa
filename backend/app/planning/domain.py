@@ -243,6 +243,9 @@ class TripD:
     on_board: list[CompartmentLoadD] = field(default_factory=list)
     # La tournée commence par un transbordement (RP-02) : `depart_s` = `start_s` + `transfer_time_min`.
     transfer_at_start: bool = False
+    # Chargement fait (statuts `loaded`, `in_progress`, `completed`) : son volume a déjà quitté le stock
+    # déplaçable du dépôt et ne compte plus dans RM-08 V2 (lot V2 Règles).
+    loaded: bool = False
 
     def volumes_by_product(self) -> dict[str, float]:
         totals: dict[str, float] = {}
