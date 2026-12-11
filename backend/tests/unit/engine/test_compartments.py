@@ -89,3 +89,23 @@ def test_renvoie_none_sans_exception_quand_rien_ne_tient():
 def test_rien_a_charger():
     assert assign_compartments(truck("T"), {}, MARGIN) == []
     assert assign_compartments(truck("T"), {"SUPER": 0.0}, MARGIN) == []
+
+
+# --------------------------------------------------------------------------- produit à bord (RJ-03)
+
+
+def test_RJ_03_complement_charge_dans_les_compartiments_vides():
+    from app.planning.domain import CompartmentLoadD
+    from app.planning.engine.compartments import complementary_loads, remaining_on_board
+
+    t = truck("T", (6000, 5000, 4000))
+    on_board = [CompartmentLoadD("T-C1", "GASOIL", 5000), CompartmentLoadD("T-C3", "GASOIL", 1500)]
+    # 6 000 L de gasoil livrés : tout vient du bord ; 4 000 L de super chargés dans C2, seul vide.
+    loads = complementary_loads(t, {"GASOIL": 6000, "SUPER": 4000}, on_board, 2.0)
+    assert [(x.compartment_id, x.product_id, x.planned_l) for x in loads] == [("T-C2", "SUPER", 4000)]
+    # Gasoil au-delà du bord : complément dans C2 ; le super n'a plus de place.
+    assert complementary_loads(t, {"GASOIL": 9000, "SUPER": 1000}, on_board, 2.0) is None
+    assert complementary_loads(t, {"GASOIL": 6500}, on_board, 2.0) == []
+    # Reliquat : les compartiments les moins remplis se vident en premier.
+    left = remaining_on_board(on_board, {"GASOIL": 2000})
+    assert [(x.compartment_id, x.planned_l) for x in left] == [("T-C1", 4500)]

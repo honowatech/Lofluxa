@@ -14,7 +14,7 @@ from typing import Any
 from app.core.enums import UnservedReason
 from app.planning.domain import Matrix, PlanningProblem, PlanningResult, TripD, UnservedD, ViolationD
 from app.planning.engine import objective
-from app.planning.engine.compartments import assign_compartments, product_capacity_l, total_capacity_l
+from app.planning.engine.compartments import product_capacity_l, total_capacity_l
 from app.planning.engine.context import Candidate, Context, build_context, classify_orders
 from app.planning.engine.metrics import compute_metrics
 from app.planning.engine.plan_builder import BuildReport, Plan, Removal, build_plan
@@ -42,7 +42,10 @@ def _check_plan(
 def _diagnose(ctx: Context, cand: Candidate, plan: Plan) -> UnservedD:
     """Raison d'une commande que ni le solveur ni le repêchage n'ont pu servir."""
     order = cand.order
-    best_stock = max((ctx.stock_left(d.id, order.product_id) for d in ctx.problem.depots), default=0.0)
+    carried = max((ctx.first_trip_volumes(t).get(order.product_id, 0.0) for t in cand.truck_ids), default=0.0)
+    best_stock = carried + max(
+        (ctx.stock_left(d.id, order.product_id) for d in ctx.problem.depots), default=0.0
+    )
     if best_stock < cand.min_volume_l or best_stock <= 0:
         return UnservedD(
             order.id,
@@ -70,7 +73,7 @@ def _diagnose(ctx: Context, cand: Candidate, plan: Plan) -> UnservedD:
             volumes = trip.volumes_by_product()
             room = total_capacity_l(truck, ctx.margin_pct) - sum(volumes.values())
             volumes[order.product_id] = volumes.get(order.product_id, 0.0) + needed
-            if room >= needed and not ctx.fits(truck, volumes):
+            if room >= needed and not ctx.fits_trip(truck.id, volumes, trip.on_board):
                 return UnservedD(
                     order.id,
                     UnservedReason.COMPARTMENT,
@@ -97,8 +100,7 @@ def _finalize_trips(ctx: Context, report: BuildReport) -> list[TripD]:
         while seq in used_seqs:
             seq += 1
         trip.seq = seq
-        loads = assign_compartments(ctx.trucks[trip.truck_id], trip.volumes_by_product(), ctx.margin_pct)
-        trip.loads = loads or []
+        trip.loads = ctx.trip_loads(trip) or []  # complément au produit à bord (RJ-03)
     return sorted([*ctx.problem.locked_trips, *new_trips], key=lambda t: t.seq)
 
 
@@ -164,11 +166,7 @@ def solve(problem: PlanningProblem, matrix: Matrix, progress=None) -> PlanningRe
 
     notify(88, "Repêchage des commandes non servies…")
     plan = report.plan
-    for trip in plan.trips():
-        for product_id, volume in trip.volumes_by_product().items():
-            key = (trip.depot_id, product_id)
-            if key in ctx.stock:
-                ctx.stock[key] = max(0.0, ctx.stock[key] - volume)
+    ctx.refresh_stock(plan.trips())  # seuls les chargements au dépôt sortent du stock (RJ-03)
     served = plan.served_volumes()
     pending = [c for c in candidates if c.order.id not in served]
     left = rescue(ctx, plan, pending)

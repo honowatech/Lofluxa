@@ -9,6 +9,7 @@ from typing import Protocol
 from app.core.geo import haversine_m
 from app.planning.domain import Matrix, Params, PlanningProblem
 from app.planning.engine.osrm_client import OsrmClient, OsrmError
+from app.planning.timing import location_node_id
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,21 @@ def problem_nodes(problem: PlanningProblem) -> list[tuple[str, float, float]]:
     needed |= {stop.station_id for trip in problem.locked_trips for stop in trip.stops}
     nodes = [(d.id, d.lat, d.lon) for d in problem.depots]
     nodes += [(s.id, s.lat, s.lon) for s in problem.stations if s.id in needed]
+    return nodes + position_nodes(problem)
+
+
+def position_nodes(problem: PlanningProblem) -> list[tuple[str, float, float]]:
+    """Points de départ hors dépôt (addendum V2) : positions connues des camions (RJ-03) et points de
+    départ des tournées figées (RP-02, RP-03), sans doublon ni point confondu avec un dépôt."""
+    points = [*problem.truck_positions.values()]
+    points += [t.start_location for t in problem.locked_trips if t.start_location is not None]
+    taken = {location_node_id(d.lat, d.lon) for d in problem.depots}
+    nodes: list[tuple[str, float, float]] = []
+    for lat, lon in points:
+        node_id = location_node_id(lat, lon)
+        if node_id not in taken:
+            taken.add(node_id)
+            nodes.append((node_id, lat, lon))
     return nodes
 
 

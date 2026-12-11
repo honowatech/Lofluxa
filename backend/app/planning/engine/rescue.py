@@ -10,8 +10,9 @@ from __future__ import annotations
 import copy
 import math
 
-from app.planning.domain import DeliveryD, StopD, TripD, TruckD
+from app.planning.domain import CompartmentLoadD, DeliveryD, StopD, TripD, TruckD
 from app.planning.engine import objective
+from app.planning.engine.compartments import on_board_volumes, remaining_on_board
 from app.planning.engine.context import Candidate, Context
 from app.planning.engine.drivers import assign_drivers
 from app.planning.engine.plan_builder import Plan, can_share_stop
@@ -22,18 +23,27 @@ MAX_TRIES_PER_ORDER = 40
 
 
 def deliverable_l(
-    ctx: Context, truck: TruckD, depot_id: str, volumes: dict[str, float], cand: Candidate
+    ctx: Context,
+    truck: TruckD,
+    depot_id: str,
+    volumes: dict[str, float],
+    cand: Candidate,
+    on_board: list[CompartmentLoadD] | None = None,
 ) -> float:
-    """Volume maximal de la commande livrable par ce camion depuis ce dépôt (0 si sous le seuil RM-16)."""
+    """Volume maximal de la commande livrable par ce camion depuis ce dépôt (0 si sous le seuil RM-16),
+    pour une tournée qui part avec `on_board` (produit à bord, RJ-03) et livre déjà `volumes`."""
+    on_board = on_board or []
     product_id = cand.order.product_id
-    ceiling = min(cand.volume_l, ctx.stock_left(depot_id, product_id))
+    carried = on_board_volumes(on_board).get(product_id, 0.0)
+    spare_on_board = max(0.0, carried - volumes.get(product_id, 0.0))
+    ceiling = min(cand.volume_l, ctx.stock_left(depot_id, product_id) + spare_on_board)
     if ceiling <= 0 or ceiling + 1e-6 < cand.min_volume_l:
         return 0.0
 
     def fits(volume: float) -> bool:
         trial = dict(volumes)
         trial[product_id] = trial.get(product_id, 0.0) + volume
-        return ctx.fits(truck, trial)
+        return ctx.fits_trip(truck.id, trial, on_board)
 
     if fits(ceiling):
         return ceiling
@@ -86,18 +96,22 @@ def _try(ctx: Context, plan: Plan, cand: Candidate, option) -> bool:
         stops.insert(int(position), StopD(seq=0, station_id=order.station_id, deliveries=[delivery]))
     if schedule_truck_day(ctx, day):
         return False
-
     others = [t for other_id, trips in plan.days.items() if other_id != truck_id for t in trips]
+    # RM-14 (une tournée sans chargement ne compte pas) et RM-08 (seul le chargement sort du stock),
+    # recontrôlés : le produit à bord se répartit autrement entre les tournées du camion.
+    for depot_id in {t.depot_id for t in day}:
+        loadings = sum(1 for t in day if t.depot_id == depot_id and t.loads_at_depot)
+        if loadings > ctx.free_loadings(truck_id, depot_id):
+            return False
+    if truck_id in ctx.carried and not ctx.stock_ok([*others, *day]):
+        return False
     saved = [(t, t.driver_id) for t in others]
     if assign_drivers(ctx.problem, others + day, ctx.problem.locked_trips):
         for trip, driver_id in saved:
             trip.driver_id = driver_id
         return False
     plan.days[truck_id] = day
-    depot_id = position if kind == "new" else day[trip_index].depot_id
-    key = (depot_id, order.product_id)
-    if key in ctx.stock:
-        ctx.stock[key] = max(0.0, ctx.stock[key] - volume)
+    ctx.refresh_stock(plan.trips())
     return True
 
 
@@ -110,7 +124,7 @@ def _place(ctx: Context, plan: Plan, cand: Candidate) -> bool:
             continue
         truck = ctx.trucks[truck_id]
         for trip_index, trip in enumerate(day):
-            volume = deliverable_l(ctx, truck, trip.depot_id, trip.volumes_by_product(), cand)
+            volume = deliverable_l(ctx, truck, trip.depot_id, trip.volumes_by_product(), cand, trip.on_board)
             if volume <= 0:
                 continue
             for cost, kind, position in _positions(ctx, trip, cand):
@@ -120,14 +134,20 @@ def _place(ctx: Context, plan: Plan, cand: Candidate) -> bool:
             continue
         day = plan.days.get(truck.id, [])
         tied = {t.depot_id for t in day} | {t.depot_id for t in ctx.locked_by_truck.get(truck.id, [])}
+        # Produit encore à bord au départ d'une nouvelle tournée, ajoutée en fin de journée (RJ-03).
+        if day:
+            left = remaining_on_board(day[-1].on_board, day[-1].volumes_by_product())
+        else:
+            left = list(ctx.carried.get(truck.id, [])) if truck.id in ctx.delivers_on_board else []
         for depot in ctx.problem.depots:
             if tied and depot.id not in tied:
                 continue  # un seul dépôt par camion et par jour
             if not ctx.depot_start_windows(depot.id):
                 continue
-            if sum(1 for t in day if t.depot_id == depot.id) >= ctx.free_loadings(truck.id, depot.id):
-                continue  # RM-14
-            volume = deliverable_l(ctx, truck, depot.id, {}, cand)
+            loadings = sum(1 for t in day if t.depot_id == depot.id and t.loads_at_depot)
+            if loadings >= ctx.free_loadings(truck.id, depot.id) and not left:
+                continue  # RM-14 (une tournée servie par le produit à bord ne charge pas)
+            volume = deliverable_l(ctx, truck, depot.id, {}, cand, left)
             if volume <= 0:
                 continue
             distance = matrix.distance(depot.id, station_id) + matrix.distance(station_id, depot.id)
