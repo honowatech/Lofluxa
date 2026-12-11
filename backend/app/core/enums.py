@@ -191,3 +191,12 @@ class ImportStatus(StrEnum):
     PREVIEWED = "previewed"
     APPLIED = "applied"
     REJECTED = "rejected"
+
+
+class UnavailabilityKind(StrEnum):
+    """Nature d'une période d'indisponibilité d'un camion ou d'un chauffeur (RJ-02, lot V5)."""
+
+    BREAKDOWN = "breakdown"  # panne (RP-06), ouverte par la déclaration, close par la remise en service
+    MAINTENANCE = "maintenance"
+    LEAVE = "leave"  # congé
+    OTHER = "other"

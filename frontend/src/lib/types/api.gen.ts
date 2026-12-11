@@ -185,6 +185,52 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/availability/periods": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Periods
+     * @description Indisponibilités qui recouvrent les jours `from` à `to` (journées locales), filtrables par
+     *     ressource ; par début croissant.
+     */
+    get: operations["get_periods_api_v1_availability_periods_get"];
+    put?: never;
+    /**
+     * Post Period
+     * @description Déclare une indisponibilité (maintenance, congé…) ; `ends_at` nul = sans fin connue.
+     *     409 `period_overlap` si elle chevauche une autre indisponibilité de la même ressource.
+     */
+    post: operations["post_period_api_v1_availability_periods_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/availability/periods/{period_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Patch Period
+     * @description Fixe la fin d'une indisponibilité (retour anticipé, prolongation) ou la rouvre (`ends_at: null`).
+     */
+    patch: operations["patch_period_api_v1_availability_periods__period_id__patch"];
+    trace?: never;
+  };
   "/api/v1/availability/depot-stocks": {
     parameters: {
       query?: never;
@@ -866,6 +912,50 @@ export interface paths {
      * @description Saisie manuelle (F3.1) : la commande est créée en brouillon.
      */
     post: operations["create_order_api_v1_orders_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/orders/to-replan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Orders To Replan
+     * @description Commandes de jours antérieurs à `day` encore à servir (RJ-04) : non servies, reportées, reliquats
+     *     non livrés, avec leur date d'origine, leur ancienneté et le motif. Urgentes d'abord (elles gardent
+     *     leur priorité), puis les plus anciennes.
+     */
+    get: operations["list_orders_to_replan_api_v1_orders_to_replan_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/orders/replan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Replan Orders
+     * @description Reconfirme des commandes à replanifier sur la date `day` (RJ-04), en lot : chaque commande est
+     *     traitée indépendamment, avec son propre résultat. La priorité est conservée ; seul le reliquat non
+     *     livré est replanifié (RM-16).
+     */
+    post: operations["replan_orders_api_v1_orders_replan_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2960,6 +3050,14 @@ export interface components {
       truck_plate: string | null;
       /** Assignment Source */
       assignment_source: ("daily" | "default") | null;
+      /** Day Source */
+      day_source?: ("daily" | "period") | null;
+      /** Period Id */
+      period_id?: string | null;
+      /** Period Starts At */
+      period_starts_at?: string | null;
+      /** Period Ends At */
+      period_ends_at?: string | null;
     };
     /** DriverDaysIn */
     DriverDaysIn: {
@@ -4035,6 +4133,8 @@ export interface components {
       delivered_l?: number | null;
       /** Remaining L */
       remaining_l?: number | null;
+      /** Origin Day */
+      origin_day?: string | null;
       /**
        * Warnings
        * @default []
@@ -4077,6 +4177,86 @@ export interface components {
      * @enum {string}
      */
     OrderStatus: "draft" | "confirmed" | "planned" | "loaded" | "delivered" | "cancelled" | "postponed";
+    /**
+     * OrderToReplanOut
+     * @description Commande d'un jour antérieur encore à servir. `origin_day` est toujours renseigné ici (jour
+     *     d'origine, celui de la commande si elle n'a jamais été replanifiée) ; `remaining_l` = volume restant
+     *     à servir (y compris pour une commande reportée).
+     */
+    OrderToReplanOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      /**
+       * Station Id
+       * Format: uuid
+       */
+      station_id: string;
+      /** Station Code */
+      station_code: string;
+      /** Station Name */
+      station_name: string;
+      /**
+       * Product Id
+       * Format: uuid
+       */
+      product_id: string;
+      /** Product Code */
+      product_code: string;
+      /** Product Label */
+      product_label: string;
+      /** Requested L */
+      requested_l: number;
+      priority: components["schemas"]["OrderPriority"];
+      /** Window Start */
+      window_start: string | null;
+      /** Window End */
+      window_end: string | null;
+      /** Comment */
+      comment: string | null;
+      status: components["schemas"]["OrderStatus"];
+      source: components["schemas"]["OrderSource"];
+      /** Import Batch Id */
+      import_batch_id: string | null;
+      /** Created At */
+      created_at: string;
+      /** Updated At */
+      updated_at: string;
+      /**
+       * Is Reference
+       * @default false
+       */
+      is_reference: boolean;
+      /** Planned L */
+      planned_l?: number | null;
+      /** Delivered L */
+      delivered_l?: number | null;
+      /** Remaining L */
+      remaining_l?: number | null;
+      /** Origin Day */
+      origin_day?: string | null;
+      /**
+       * Warnings
+       * @default []
+       */
+      warnings: components["schemas"]["OrderWarning"][];
+      /** Age Days */
+      age_days: number;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: "not_served" | "postponed" | "remainder";
+      /** Reason Label */
+      reason_label: string;
+    };
     /**
      * OrderWarning
      * @description Avertissement non bloquant (ex. F3.4 : cuve non renseignée).
@@ -4243,6 +4423,28 @@ export interface components {
     Page_OrderOut_: {
       /** Items */
       items: components["schemas"]["OrderOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
+    /** Page[OrderToReplanOut] */
+    Page_OrderToReplanOut_: {
+      /** Items */
+      items: components["schemas"]["OrderToReplanOut"][];
+      /** Total */
+      total: number;
+      /** Limit */
+      limit: number;
+      /** Offset */
+      offset: number;
+    };
+    /** Page[PeriodOut] */
+    Page_PeriodOut_: {
+      /** Items */
+      items: components["schemas"]["PeriodOut"][];
       /** Total */
       total: number;
       /** Limit */
@@ -4428,6 +4630,84 @@ export interface components {
       reason: string | null;
       /** Message */
       message: string;
+    };
+    /** PeriodIn */
+    PeriodIn: {
+      /**
+       * Resource
+       * @enum {string}
+       */
+      resource: "truck" | "driver";
+      /**
+       * Resource Id
+       * Format: uuid
+       */
+      resource_id: string;
+      /**
+       * Starts At
+       * Format: date-time
+       */
+      starts_at: string;
+      /**
+       * Ends At
+       * @description Fin (exclue) ; `null` = sans fin connue
+       */
+      ends_at?: string | null;
+      /** @default other */
+      kind: components["schemas"]["UnavailabilityKind"];
+      /** Reason */
+      reason?: string | null;
+    };
+    /** PeriodOut */
+    PeriodOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Resource
+       * @enum {string}
+       */
+      resource: "truck" | "driver";
+      /**
+       * Resource Id
+       * Format: uuid
+       */
+      resource_id: string;
+      /** Truck Id */
+      truck_id: string | null;
+      /** Driver Id */
+      driver_id: string | null;
+      /** Label */
+      label: string;
+      kind: components["schemas"]["UnavailabilityKind"];
+      /** Kind Label */
+      kind_label: string;
+      /** Reason */
+      reason: string | null;
+      /** Starts At */
+      starts_at: string;
+      /** Ends At */
+      ends_at: string | null;
+      /** Open */
+      open: boolean;
+      /** Event Id */
+      event_id: string | null;
+      /** Created At */
+      created_at: string;
+      /** Created By */
+      created_by: string | null;
+    };
+    /**
+     * PeriodPatch
+     * @description Fin de la période : horodatage, ou `null` pour la rouvrir (sans fin connue).
+     */
+    PeriodPatch: {
+      /** Ends At */
+      ends_at: string | null;
+      /** Reason */
+      reason?: string | null;
     };
     /**
      * PlanAggregatesOut
@@ -4921,6 +5201,34 @@ export interface components {
       trucks: components["schemas"]["TruckOptionOut"][];
       /** Drivers */
       drivers: components["schemas"]["DriverOptionOut"][];
+    };
+    /** ReplanIn */
+    ReplanIn: {
+      /** Order Ids */
+      order_ids: string[];
+      /**
+       * Day
+       * Format: date
+       * @description Nouvelle date de livraison
+       */
+      day: string;
+    };
+    /**
+     * ReplanOut
+     * @description Résultat par commande, comme la confirmation en masse : une refusée n'empêche pas les autres.
+     */
+    ReplanOut: {
+      /**
+       * Day
+       * Format: date
+       */
+      day: string;
+      /** Replanned */
+      replanned: number;
+      /** Failed */
+      failed: number;
+      /** Results */
+      results: components["schemas"]["BulkConfirmItem"][];
     };
     /** ReplayOut */
     ReplayOut: {
@@ -6154,6 +6462,14 @@ export interface components {
       driver_name: string | null;
       /** Assignment Source */
       assignment_source: ("daily" | "default") | null;
+      /** Day Source */
+      day_source?: ("daily" | "period") | null;
+      /** Period Id */
+      period_id?: string | null;
+      /** Period Starts At */
+      period_starts_at?: string | null;
+      /** Period Ends At */
+      period_ends_at?: string | null;
     };
     /** TruckDaysIn */
     TruckDaysIn: {
@@ -6289,6 +6605,12 @@ export interface components {
       /** Compartments */
       compartments?: components["schemas"]["CompartmentCreate"][] | null;
     };
+    /**
+     * UnavailabilityKind
+     * @description Nature d'une période d'indisponibilité d'un camion ou d'un chauffeur (RJ-02, lot V5).
+     * @enum {string}
+     */
+    UnavailabilityKind: "breakdown" | "maintenance" | "leave" | "other";
     /** UnservedOut */
     UnservedOut: {
       /**
@@ -6810,6 +7132,113 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TokenOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_periods_api_v1_availability_periods_get: {
+    parameters: {
+      query?: {
+        resource?: ("truck" | "driver") | null;
+        /** @description Identifiant du camion ou du chauffeur */
+        id?: string | null;
+        /** @description Premier jour (inclus) */
+        from?: string | null;
+        /** @description Dernier jour (inclus) */
+        to?: string | null;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_PeriodOut_"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_period_api_v1_availability_periods_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PeriodIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PeriodOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_period_api_v1_availability_periods__period_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        period_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PeriodPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PeriodOut"];
         };
       };
       /** @description Validation Error */
@@ -8120,6 +8549,72 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_orders_to_replan_api_v1_orders_to_replan_get: {
+    parameters: {
+      query: {
+        day: string;
+        limit?: number;
+        offset?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page_OrderToReplanOut_"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  replan_orders_api_v1_orders_replan_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReplanIn"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReplanOut"];
         };
       };
       /** @description Validation Error */

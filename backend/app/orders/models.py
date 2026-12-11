@@ -27,3 +27,11 @@ class Order(Base, IdMixin, TimestampMixin):
     status: Mapped[OrderStatus] = mapped_column(enum_col(OrderStatus), default=OrderStatus.DRAFT)
     source: Mapped[OrderSource] = mapped_column(enum_col(OrderSource), default=OrderSource.MANUAL)
     import_batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("import_batches.id"))
+    # RJ-04 (lot V5, migration `v5_periodes`) : jour d'origine d'une commande replanifiée sur une autre
+    # date (`day` est alors la nouvelle date) ; nul = jamais replanifiée (le jour d'origine est `day`).
+    origin_day: Mapped[date | None] = mapped_column(Date)
+
+    @property
+    def first_day(self) -> date:
+        """Jour d'origine de la commande (RJ-04)."""
+        return self.origin_day or self.day

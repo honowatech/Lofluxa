@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.availability import periods as availability_periods
 from app.availability.models import DailyDepotStock, DailyResourceStatus, DailyTruckDriver
 from app.availability.schemas import (
     DaySummaryOut,
@@ -50,6 +51,8 @@ from app.referentials.models import Depot, Driver, Product, Truck
 from app.users.models import User
 
 router = APIRouter(tags=["disponibilité du jour"])
+# Indisponibilités avec début et fin (RJ-02, lot V5) : `/availability/periods`.
+router.include_router(availability_periods.periods_router)
 
 
 def _page[T](items: list[T], page: PageParams) -> dict:
@@ -258,6 +261,17 @@ async def put_depot_stocks(
 # --- Camions du jour (F2.2) ------------------------------------------------------------------
 
 
+def _period_fields(item: TruckDay | DriverDay) -> dict:
+    """RJ-02 : origine du statut du jour et période d'indisponibilité qui recouvre la journée."""
+    period = item.period
+    return {
+        "day_source": item.day_source,
+        "period_id": period.id if period else None,
+        "period_starts_at": period.starts_at if period else None,
+        "period_ends_at": period.ends_at if period else None,
+    }
+
+
 def _truck_out(item: TruckDay, day: date) -> TruckDayOut:
     truck = item.truck
     return TruckDayOut(
@@ -277,6 +291,7 @@ def _truck_out(item: TruckDay, day: date) -> TruckDayOut:
         driver_id=item.driver.id if item.driver else None,
         driver_name=item.driver.full_name if item.driver else None,
         assignment_source=item.assignment_source,
+        **_period_fields(item),
     )
 
 
@@ -303,6 +318,7 @@ def _driver_out(item: DriverDay, day: date) -> DriverDayOut:
         truck_id=item.truck.id if item.truck else None,
         truck_plate=item.truck.plate if item.truck else None,
         assignment_source=item.assignment_source,
+        **_period_fields(item),
     )
 
 
@@ -323,7 +339,9 @@ async def list_trucks(
 async def _set_day_mark(
     session: AsyncSession, day: date, *, truck_id=None, driver_id=None, available: bool, reason: str | None
 ) -> None:
-    """Pose ou retire le marquage « indisponible pour la journée » d'une ressource."""
+    """Pose ou retire le marquage « indisponible pour la journée » d'une ressource. Si une période
+    d'indisponibilité recouvre la journée (RJ-02), « disponible » est enregistré comme saisie du jour,
+    qui l'emporte sur la période pour ce jour seulement."""
     column = DailyResourceStatus.truck_id if truck_id else DailyResourceStatus.driver_id
     mark = (
         await session.execute(
@@ -333,6 +351,17 @@ async def _set_day_mark(
         )
     ).scalar_one_or_none()
     if available:
+        resource = "truck" if truck_id else "driver"
+        covering = await availability_periods.periods_covering_day(session, day)
+        if (resource, truck_id or driver_id) in covering:
+            # RJ-02 : une période recouvre la journée ; la saisie « disponible » du jour l'emporte.
+            if mark is None:
+                session.add(
+                    DailyResourceStatus(day=day, truck_id=truck_id, driver_id=driver_id, available=True)
+                )
+            else:
+                mark.available, mark.reason = True, None
+            return
         # Absence de ligne = disponible si le statut du référentiel le permet.
         if mark is not None:
             await session.delete(mark)
@@ -439,14 +468,10 @@ async def put_drivers(day: date, payload: DriverDaysIn, session: SessionDep) -> 
             await session.delete(row)
         await session.flush()
 
-        marks = await session.execute(
-            select(DailyResourceStatus.truck_id).where(
-                DailyResourceStatus.day == day,
-                DailyResourceStatus.truck_id.is_not(None),
-                DailyResourceStatus.available.is_(False),
-            )
-        )
-        unavailable_trucks = set(marks.scalars())
+        # Camions indisponibles pour J : saisies du jour et périodes (RJ-02).
+        unavailable_trucks = {
+            t.truck.id for t in (await load_day_resources(session, day)).trucks if not t.available_today
+        }
         taken = {
             row.truck_id: row.driver_id
             for row in (

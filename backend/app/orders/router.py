@@ -26,7 +26,10 @@ from app.orders.schemas import (
     OrderIn,
     OrderOut,
     OrderPatch,
+    OrderToReplanOut,
     OrderWarning,
+    ReplanIn,
+    ReplanOut,
 )
 from app.orders.service import (
     EDITABLE_STATUSES,
@@ -36,7 +39,9 @@ from app.orders.service import (
     delivered_volumes,
     not_reference_order,
     order_warnings,
+    orders_to_replan,
     reference_order_ids,
+    replan_order,
     transition_error,
 )
 from app.planning import service as planning_service
@@ -94,6 +99,7 @@ def _to_out(order: Order, station: Station, product: Product, extra: dict | None
         status=order.status,
         source=order.source,
         import_batch_id=order.import_batch_id,
+        origin_day=order.origin_day,
         created_at=order.created_at,
         updated_at=order.updated_at,
         **(extra or {}),
@@ -221,6 +227,91 @@ async def list_orders(
         limit=page.limit,
         offset=page.offset,
     )
+
+
+# --- RJ-04 : commandes à replanifier (lot V5) ------------------------------------------------
+# Déclarées avant `/orders/{order_id}` pour que `to-replan` ne soit pas lu comme un identifiant.
+
+
+@router.get("/orders/to-replan", response_model=Page[OrderToReplanOut])
+async def list_orders_to_replan(day: date, session: SessionDep, _: CurrentUser, page: PageDep) -> dict:
+    """Commandes de jours antérieurs à `day` encore à servir (RJ-04) : non servies, reportées, reliquats
+    non livrés, avec leur date d'origine, leur ancienneté et le motif. Urgentes d'abord (elles gardent
+    leur priorité), puis les plus anciennes."""
+    candidates = await orders_to_replan(session, day)
+    chunk = candidates[page.offset : page.offset + page.limit]
+    orders = [c.order for c in chunk]
+    extras = await _extras(session, orders)
+    labels = {
+        order.id: (station, product)
+        for order, station, product in (
+            await session.execute(
+                select(Order, Station, Product)
+                .join(Station, Station.id == Order.station_id)
+                .join(Product, Product.id == Order.product_id)
+                .where(Order.id.in_([o.id for o in orders]))
+            )
+        ).all()
+    }
+    items = []
+    for candidate in chunk:
+        order = candidate.order
+        out = _to_out(order, *labels[order.id], extras[order.id])
+        items.append(
+            OrderToReplanOut(
+                **out.model_dump(exclude={"origin_day", "remaining_l", "delivered_l"}),
+                origin_day=candidate.origin_day,
+                remaining_l=candidate.remaining_l,
+                delivered_l=candidate.delivered_l,
+                age_days=candidate.age_days,
+                reason=candidate.reason,
+                reason_label=candidate.reason_label,
+            )
+        )
+    return {"items": items, "total": len(candidates), "limit": page.limit, "offset": page.offset}
+
+
+@router.post("/orders/replan", response_model=ReplanOut, dependencies=[Dispatcher])
+async def replan_orders(payload: ReplanIn, session: SessionDep) -> ReplanOut:
+    """Reconfirme des commandes à replanifier sur la date `day` (RJ-04), en lot : chaque commande est
+    traitée indépendamment, avec son propre résultat. La priorité est conservée ; seul le reliquat non
+    livré est replanifié (RM-16)."""
+    ids = list(dict.fromkeys(payload.order_ids))
+    orders = {
+        order.id: order for order in (await session.execute(select(Order).where(Order.id.in_(ids)))).scalars()
+    }
+    results: list[BulkConfirmItem] = []
+    changed: list[uuid.UUID] = []
+    for order_id in ids:
+        order = orders.get(order_id)
+        if order is None:
+            error = NotFoundError("Commande introuvable.")
+            results.append(
+                BulkConfirmItem(
+                    order_id=order_id, ok=False, error=BulkError(code=error.code, message=error.message)
+                )
+            )
+            continue
+        try:
+            async with session.begin_nested():
+                if await replan_order(session, order, payload.day):
+                    changed.append(order_id)
+        except AppError as exc:
+            await session.refresh(order)
+            results.append(
+                BulkConfirmItem(
+                    order_id=order_id, ok=False, error=BulkError(code=exc.code, message=exc.message)
+                )
+            )
+            continue
+        await session.refresh(order)
+        out = await _out(session, order)
+        results.append(BulkConfirmItem(order_id=order_id, ok=True, order=out, warnings=out.warnings))
+    if changed:
+        # Les plans brouillons qui portent ces commandes sont recontrôlés (RM-15), comme pour un report.
+        await planning_service.recheck_drafts_for_orders(session, changed)
+    replanned = sum(1 for item in results if item.ok)
+    return ReplanOut(day=payload.day, replanned=replanned, failed=len(results) - replanned, results=results)
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)

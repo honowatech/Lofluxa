@@ -10,6 +10,8 @@ from app.core.enums import DriverStatus, TruckSize, TruckStatus
 from app.orders.schemas import UtcDatetime
 
 AssignmentSource = Literal["daily", "default"]
+# RJ-02 : d'où vient le statut du jour — saisie du jour (`daily`) ou période d'indisponibilité (`period`).
+DaySource = Literal["daily", "period"]
 
 # --- Stocks dépôt (F2.1) ---------------------------------------------------------------------
 
@@ -106,6 +108,12 @@ class TruckDayOut(BaseModel):
     driver_id: uuid.UUID | None
     driver_name: str | None
     assignment_source: AssignmentSource | None
+    # RJ-02 (lot V5) : origine du statut du jour et période d'indisponibilité qui recouvre la journée
+    # (la saisie du jour l'emporte : `day_source = "daily"` avec une période renseignée = dérogation).
+    day_source: DaySource | None = None
+    period_id: uuid.UUID | None = None
+    period_starts_at: UtcDatetime | None = None
+    period_ends_at: UtcDatetime | None = None
 
 
 # --- Chauffeurs du jour (F2.3, F2.4) ---------------------------------------------------------
@@ -148,6 +156,12 @@ class DriverDayOut(BaseModel):
     truck_id: uuid.UUID | None
     truck_plate: str | None
     assignment_source: AssignmentSource | None
+    # RJ-02 (lot V5) : origine du statut du jour et période d'indisponibilité qui recouvre la journée
+    # (la saisie du jour l'emporte : `day_source = "daily"` avec une période renseignée = dérogation).
+    day_source: DaySource | None = None
+    period_id: uuid.UUID | None = None
+    period_starts_at: UtcDatetime | None = None
+    period_ends_at: UtcDatetime | None = None
 
 
 # --- Résumé du jour --------------------------------------------------------------------------

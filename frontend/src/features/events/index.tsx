@@ -78,7 +78,8 @@ function EventRow({
   const enteredDay = todayLocal(new Date(event.created_at));
   const enteredTime = formatLocalTime(event.created_at);
   const enteredApart = enteredDay !== occurredDay || enteredTime !== formatLocalTime(event.occurred_at);
-  const style = TYPE_STYLE[event.type] ?? FALLBACK_STYLE;
+  const style =
+    (TYPE_STYLE as Partial<Record<string, (typeof TYPE_STYLE)[EventType]>>)[event.type] ?? FALLBACK_STYLE;
   const Icon = style.icon;
   return (
     <li
@@ -109,7 +110,7 @@ function EventRow({
       <div className="flex flex-col items-start gap-1 pt-px">
         <Badge tone={style.tone}>
           <Icon className="size-3" aria-hidden />
-          {t.types[event.type] ?? event.type_label}
+          {(t.types as Partial<Record<string, string>>)[event.type] ?? event.type_label}
         </Badge>
         {view.shortageStatus && (
           <Badge tone={SHORTAGE_TONE[view.shortageStatus]}>
@@ -167,11 +168,14 @@ export default function EventsPage() {
 
   const all = useMemo(() => events.data ?? [], [events.data]);
   const counts = useMemo(() => {
-    const map = new Map<EventType, number>();
+    // Clé `string` : l'API connaît aussi les types d'événements V2 (stock_count, truck_repaired…),
+    // pas encore filtrables à l'écran (lot V6).
+    const map = new Map<string, number>();
     for (const event of all) map.set(event.type, (map.get(event.type) ?? 0) + 1);
     return map;
   }, [all]);
-  const visible = selected.size === 0 ? all : all.filter((event) => selected.has(event.type));
+  const visible =
+    selected.size === 0 ? all : all.filter((event) => (selected as ReadonlySet<string>).has(event.type));
 
   const toggle = (type: EventType) =>
     setSelected((current) => {
