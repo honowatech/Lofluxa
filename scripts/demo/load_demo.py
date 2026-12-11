@@ -46,7 +46,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import export_fixture  # noqa: E402
 
 from app.core.enums import ImportKind  # noqa: E402  (chemin `backend/` ajouté par export_fixture)
+from app.core.time import local_midnight_utc, utcnow  # noqa: E402
 from app.planning.fixtures import load_problem  # noqa: E402
 
 REFERENCE_FILE = "reference_day.xlsx"
@@ -201,12 +202,20 @@ class DemoApi:
         }
         payload: dict[str, list[dict[str, Any]]] = {"items": []}
         kept: list[str] = []
+        # Addendum V2 : la saisie est un inventaire du déplaçable daté (RS-01). Pour un jour simulé à venir,
+        # il est constaté le matin même (05:00, avant tout chargement) ; sinon, maintenant.
+        occurred_at = max(utcnow(), local_midnight_utc(day) + timedelta(hours=5)).isoformat()
         for item in items:
             key = (depots[item["depot_code"]], products[item["product_code"]])
             entered = current.get(key)
             if entered is None:
                 payload["items"].append(
-                    {"depot_id": key[0], "product_id": key[1], "available_l": item["available_l"]}
+                    {
+                        "depot_id": key[0],
+                        "product_id": key[1],
+                        "available_l": item["available_l"],
+                        "occurred_at": occurred_at,
+                    }
                 )
             elif float(entered) != float(item["available_l"]):
                 kept.append(

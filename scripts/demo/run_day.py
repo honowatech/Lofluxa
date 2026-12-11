@@ -53,7 +53,7 @@ import export_fixture  # noqa: E402
 import load_demo  # noqa: E402
 from load_demo import DemoApi, DemoError  # noqa: E402
 
-from app.core.time import format_local_hm  # noqa: E402
+from app.core.time import format_local_hm, utcnow  # noqa: E402
 from app.planning.fixtures import load_problem  # noqa: E402
 
 HOT_TEMPERATURE_C = 36.0
@@ -198,10 +198,13 @@ def loading_body(trip: dict[str, Any], temperature: float, ticket: str) -> dict[
     """Chargement conforme au plan de chargement : une ligne par compartiment chargé de
     `trips[].compartments` (les compartiments vides, `planned_l = 0`, ne sont pas saisis)."""
     start, depart = _ts(trip["planned_start_at"]), _ts(trip["planned_depart_at"])
+    # Attente au dépôt raccourcie si la tournée la prévoit plus courte (approche hors dépôt, addendum V2).
+    started = start + min(timedelta(minutes=80), (depart - start) / 2)
+    finished = max(started, depart - timedelta(minutes=5))
     return {
         "arrived_at": _iso(start),
-        "started_at": _iso(start + timedelta(minutes=80)),
-        "finished_at": _iso(depart - timedelta(minutes=5)),
+        "started_at": _iso(started),
+        "finished_at": _iso(finished),
         "depot_ticket_no": ticket,
         "lines": [
             {
@@ -318,6 +321,11 @@ async def declare_shortage(
         "day": plan["day"],
         "comment": "Bac indisponible (démonstration)",
     }
+    # Inventaire daté (RS-01) : pour un jour simulé à venir, constaté 15 min avant la première arrivée au
+    # dépôt prévue (avant tout chargement du jour) ; sinon, maintenant.
+    first = min(_ts(t["planned_start_at"]) for t in plan["trips"] if t.get("planned_start_at"))
+    if first - timedelta(minutes=15) > utcnow():
+        body["occurred_at"] = _iso(first - timedelta(minutes=15))
     shortage = (await api.call("POST", "/events/product-shortage", "supply", json=body)).json()
     api.log(f"→ Pénurie déclarée par Supply : {shortage['event']['summary']}")
     for trip in shortage["impacted_trips"]:

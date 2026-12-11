@@ -533,7 +533,9 @@ class DayRunner:
             self._note(report, incident, "sauté", "lot V1 (stock) non intégré : `POST /stock/counts` absent")
             return
         product, depot = await self._product(incident["product"]), await self._depot()
-        stocks = await self.api.get_all("/stock/depots", "supply", at=run_day._iso(local_midnight_utc(day)))
+        # Inventaire à 05:05, juste après la saisie du matin (05:00) et avant tout chargement du jour.
+        moment = run_day._iso(local_midnight_utc(day) + timedelta(hours=5, minutes=5))
+        stocks = await self.api.get_all("/stock/depots", "supply", at=moment)
         current = next(
             (s for s in stocks if s["depot_id"] == depot["id"] and s["product_id"] == product["id"]), None
         )
@@ -542,7 +544,7 @@ class DayRunner:
             "depot_id": depot["id"],
             "product_id": product["id"],
             "movable_l": max(movable + float(incident["variance_l"]), 0.0),
-            "occurred_at": run_day._iso(local_midnight_utc(day) + timedelta(hours=5)),
+            "occurred_at": moment,
         }
         result = (await self.api.call("POST", "/stock/counts", "supply", json=body)).json()
         self._note(
@@ -654,7 +656,9 @@ class DayRunner:
             result = (await self.api.call("POST", "/events/truck-breakdown", "dispatcher", json=body)).json()
         if option == "repair_on_site":
             # RP-03 : dépanné sur place, le camion reprend sa tournée — ni période ni remise en service.
-            self._note(report, incident, "fait", f"{trip['truck_plate']} en panne ({option}), dépanné sur place")
+            self._note(
+                report, incident, "fait", f"{trip['truck_plate']} en panne ({option}), dépanné sur place"
+            )
             return result.get("plan")
         # RP-06 : indisponible jusqu'à la remise en service, pas seulement ce jour-là (période RJ-02).
         occurred_at = result["event"].get("occurred_at") or run_day._iso(

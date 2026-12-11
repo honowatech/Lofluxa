@@ -302,7 +302,7 @@ def end_of_day(day: date) -> datetime:
 
 async def registry_depot_stocks(
     session: AsyncSession, day: date
-) -> dict[tuple[uuid.UUID, uuid.UUID], stock_service.DepotStockView]:
+) -> dict[tuple[uuid.UUID, uuid.UUID], "stock_service.DepotStockView"]:
     """Trois stocks du registre (addendum V2) par (dépôt, produit), à la fin du jour J."""
     views = await stock_service.depot_stocks(session, end_of_day(day))
     return {(view.depot_id, view.product_id): view for view in views}
