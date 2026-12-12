@@ -64,10 +64,10 @@ test("connexion admin → coquille → déconnexion", async ({ page }) => {
   await expect(page).toHaveURL(/\/plan\?day=2027-01-12$/);
   await expect(page.getByTestId("mocks-badge")).toHaveCount(0);
 
-  // Coquille : identité, rôle, les dix écrans de la navigation (admin voit tout), jour J.
+  // Coquille : identité, rôle, les onze écrans de la navigation (admin voit tout, Stocks compris), jour J.
   await expect(page.getByTestId("user-role")).toHaveText("Administrateur");
   const nav = page.getByRole("navigation", { name: "Navigation principale" });
-  await expect(nav.getByRole("link")).toHaveCount(10);
+  await expect(nav.getByRole("link")).toHaveCount(11);
   await expect(nav.getByRole("link", { name: "Plan de tournées" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("day-label")).toContainText("12 janv. 2027");
 

@@ -574,10 +574,13 @@ async def planned_unloaded_l(
     at: datetime,
     *,
     exclude_plan_ids: set[uuid.UUID] | None = None,
+    from_day: date | None = None,
 ) -> Decimal:
     """Σ volumes planifiés pas encore chargés (tournées `planned` / `at_depot` sans chargement enregistré) des
-    plans calculés publiés, toutes dates, chargeant à ce dépôt ce produit au plus tard à `at` (heure d'arrivée
-    au dépôt prévue, à défaut départ prévu, à défaut début du jour du plan)."""
+    plans calculés publiés, chargeant à ce dépôt ce produit au plus tard à `at` (heure d'arrivée au dépôt
+    prévue, à défaut départ prévu, à défaut début du jour du plan). Tournées sans chargement au dépôt exclues
+    (leurs lignes décrivent du produit déjà à bord). `from_day` : plans de ce jour ou après seulement
+    (intégration V2, question V1-9 : un plan d'un jour antérieur jamais chargé est abandonné)."""
     loading_at = func.coalesce(
         Trip.planned_start_at, Trip.planned_depart_at, cast(Plan.day, DateTime(timezone=True))
     )
@@ -591,11 +594,14 @@ async def planned_unloaded_l(
             Plan.kind == PlanKind.COMPUTED,
             Trip.depot_id == depot_id,
             Trip.status.in_((TripStatus.PLANNED, TripStatus.AT_DEPOT)),
+            Trip.loads_at_depot.is_(True),
             Loading.id.is_(None),
             TripCompartmentLoad.product_id == product_id,
             loading_at <= at,
         )
     )
+    if from_day is not None:
+        stmt = stmt.where(Plan.day >= from_day)
     if exclude_plan_ids:
         stmt = stmt.where(
             Plan.id.not_in(exclude_plan_ids),
@@ -631,7 +637,12 @@ async def projected_movable(
         ),
         ZERO,
     )
-    unloaded = await planned_unloaded_l(session, depot_id, product_id, at, exclude_plan_ids=exclude_plan_ids)
+    # Un chargement prévu d'un jour antérieur au dernier inventaire et jamais fait est abandonné : son produit
+    # est dans l'inventaire (question V1-9, tranchée à l'intégration V2).
+    from_day = to_local(view.last_count_at).date() if view.last_count_at is not None else None
+    unloaded = await planned_unloaded_l(
+        session, depot_id, product_id, at, exclude_plan_ids=exclude_plan_ids, from_day=from_day
+    )
     return view.movable_l + receipts - unloaded
 
 

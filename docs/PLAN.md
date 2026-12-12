@@ -343,3 +343,59 @@ et simule les autres par les contrats.
 Migrations : `down_revision = "l4_depot_stock_effacable"` (têtes multiples fusionnées à l'intégration).
 Intégration (session principale) : ordre V1 → V3 → V2 → V4 → V5 → V6, puis scénarios multi-jours complets
 avec RS-06 à chaque étape, deux passes des parcours de navigateur, mise à jour de `docs/DEMO.md`.
+
+## 12. Intégration V2 du 11/12/2026 (branche `claude/tourneo-v2-integration`)
+
+Les six lots fusionnés dans l'ordre V1 → V3 → V2 → V4 → V5 → V6 sur `claude/tourneo-v2-stock-temps`. La
+branche principale n'a pas bougé (fusion sur décision du responsable).
+
+### État vérifié (12/12/2026)
+
+| Contrôle | Résultat |
+|---|---|
+| `uv run pytest` | 954 passés, 1 ignoré |
+| `uv run ruff check .` / `ruff format --check` (backend et `scripts/`) | propres |
+| `pnpm lint`, `pnpm test`, `pnpm build` | propres ; 361 tests (26 fichiers) |
+| `pnpm e2e`, deux passes de suite sans remise à zéro de la base | 19 passés + 5 ignorés à chaque passe (3 contrôles préalables) |
+| `run_days.py` (trois jours, base vide, API réelle) | RS-06 respecté à chaque étape de chaque jour |
+| `tests/e2e/test_multi_jours_pannes.py` (quatre jours : RP-02, RP-04, RP-01 + produit gardé) | RS-06 respecté à chaque étape |
+| Migrations | une seule tête, `v2_fusion` |
+
+### Corrections d'intégration
+
+- **Colonnes des tournées hors dépôt** : V3 et V4 en avaient chacun une version. Celles de V3 sont gardées,
+  la migration de V4 est retirée et le code des pannes aligné. Le transbordement compte désormais sa durée
+  (`transfer_at_start`). Les copies de version reprennent ces champs (oubli de V3).
+- **Passerelles provisoires retirées** : projection et produit à bord (`mapping.py`), pénurie (`shortage.py`),
+  produit à bord et périodes (`events/onboard.py`). Les doublures de test V4 qui recodaient les horaires et
+  les règles sont retirées : elles comptaient deux fois le produit à bord dans RM-05.
+- **Importations circulaires** (`stock.service` ↔ `availability.service`, `stock.service` →
+  `planning.versions`). Elles n'apparaissaient que dans le worker Celery et les scripts. Le test
+  `test_imports_isoles.py` importe désormais chaque module d'entrée seul.
+- **Défauts trouvés par les scénarios multi-jours** :
+  - une tournée de transbordement acceptait un bon de chargement, ce qui comptait deux fois le produit
+    (désormais 409 `no_depot_loading`) ;
+  - une tournée figée déjà chargée était déduite deux fois du stock par le moteur (V3-8) ;
+  - les plans publiés d'anciens jours jamais chargés pesaient indéfiniment sur le déplaçable projeté
+    (V1-9) ;
+  - l'alerte de pénurie ignorait une tournée en retard sur son heure de chargement (V2I-2).
+- **Tableau de bord** : alertes `stock_variance` et `receipt_overdue` branchées.
+- **API** :
+  - `loads_at_depot`, `transfer_at_start` et `start_lat`/`start_lon` sur les tournées ;
+  - la pénurie passe par la saisie Supply complète.
+- **Interface** :
+  - les types V2 sont des alias des types générés, et les doublures ont les formes réelles ;
+  - la Journée interrogeait les périodes avec des horodatages au lieu de dates locales (refus de l'API).
+- **Scripts et parcours** :
+  - saisies datées au jour simulé ;
+  - les quatre options de panne s'exécutent réellement ;
+  - le produit à bord laissé par une passe précédente est remis en cuve avant le calcul ;
+  - attentes alignées sur la V2 (Stocks dans la navigation, pénurie jamais refusée).
+
+### Décisions attendues du responsable
+
+Nouvelles questions : `docs/questions/v2-integration.md`, de V2I-1 à V2I-7. La plus structurante est
+V2I-1 : faut-il donner priorité à l'écoulement du produit à bord ?
+
+Toujours ouverts : les questions des lots V1 à V6 (`docs/questions/v*.md`) non tranchées ici, M17, L15-25
+et les décisions du 28/11.

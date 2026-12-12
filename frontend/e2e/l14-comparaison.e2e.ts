@@ -83,11 +83,17 @@ test("dispatcher : import de la journée A → rejeu → verdict → PDF", async
   await expect(report.getByTestId("reference-summary")).toContainText(
     "15 commandes · 6 tournées · 14 arrêts",
   );
+  // Une passe précédente peut avoir laissé une journée de référence ce jour-là : l'import répond 409 et
+  // l'écran demande s'il faut la remplacer. On attend la réponse (le texte « Il manque le plan B » peut déjà
+  // être affiché derrière la boîte de dialogue).
+  const imported = page.waitForResponse(
+    (response) => response.url().includes("/reference-days/import") && response.request().method() === "POST",
+  );
   await dialog.getByRole("button", { name: "Importer la journée" }).click();
-
-  const replace = page.getByRole("alertdialog", { name: "Remplacer la journée de référence ?" });
-  await expect(replace.or(page.getByText("Il manque le plan B"))).toBeVisible({ timeout: 30_000 });
-  if (await replace.isVisible()) await replace.getByRole("button", { name: "Remplacer" }).click();
+  if ((await imported).status() === 409) {
+    const replace = page.getByRole("alertdialog", { name: "Remplacer la journée de référence ?" });
+    await replace.getByRole("button", { name: "Remplacer" }).click();
+  }
   await expect(dialog).toBeHidden({ timeout: 30_000 });
 
   // 3. La journée importée est le plan A ; il manque B : rejeu par le moteur, progression affichée.

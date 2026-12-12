@@ -17,3 +17,10 @@ Branche `claude/tourneo-v2-integration`. Valeurs par défaut retenues en attenda
 - **V3-10**, pont provisoire de `shortage.py` (lot V2), tolérances de `events/onboard.py` (lot V4) : retirés,
   les modules V1 et V5 sont appelés directement.
 - **V4-3** : réponse apportée par la distinction de V3 (`loads_at_depot` / `transfer_at_start` / `on_board`).
+
+## Ajoutées pendant les parcours de navigateur
+
+| Id | Question | Défaut retenu |
+|---|---|---|
+| V2I-6 | **V1-9 : une tournée publiée d'un jour passé, jamais chargée, pèse-t-elle encore sur le déplaçable projeté ?** Avec « toutes dates », tout plan publié puis abandonné réduisait le stock projeté indéfiniment (constaté : « au mieux 0 L disponibles » après quelques journées de démonstration). | Non : seuls comptent les chargements prévus des plans du jour du dernier inventaire ou après. Une tournée d'un jour antérieur jamais chargée est abandonnée, son produit est dans l'inventaire. Les tournées sans chargement au dépôt ne sont jamais déduites. |
+| V2I-7 | **Saisies sans heure pour un jour à venir.** Une saisie Supply ou un constat sans heure est daté de l'heure réelle. Pour un jour simulé dans le futur (démonstrations, parcours de test), il précède les chargements de ce jour. | Inchangé côté produit (l'heure réelle est juste en exploitation) ; les scripts de démonstration et les parcours datent leurs saisies au jour simulé. |

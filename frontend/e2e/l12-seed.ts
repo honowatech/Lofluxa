@@ -379,9 +379,16 @@ export async function seedPlan(options: SeedOptions): Promise<SeedResult> {
         depot_id: depotIds[s.depot_id],
         product_id: productId(s.product_id),
         available_l: options.stocks?.[s.product_id] ?? s.available_l,
+        // Addendum V2 : inventaire daté au matin du jour simulé (RS-01), avant tout chargement du jour.
+        occurred_at: `${day}T04:00:00Z`,
       })),
       ...foreignDepots.flatMap((depot) =>
-        products.map((product) => ({ depot_id: depot.id, product_id: product.id, available_l: 0 })),
+        products.map((product) => ({
+          depot_id: depot.id,
+          product_id: product.id,
+          available_l: 0,
+          occurred_at: `${day}T04:00:00Z`,
+        })),
       ),
     ],
   });

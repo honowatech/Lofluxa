@@ -327,6 +327,31 @@ async def test_RS_07_projection_deduit_les_chargements_planifies_non_realises(db
     assert await service.projected_movable(db, depot, product, at(12)) == Decimal(34_000)
 
 
+async def test_RS_07_plan_d_un_jour_anterieur_jamais_charge_abandonne(db, scenario):
+    """Question V1-9 (intégration V2) : une tournée publiée d'un jour antérieur au dernier inventaire, jamais
+    chargée, est abandonnée — son produit est dans l'inventaire, elle ne pèse plus sur la projection."""
+    from datetime import timedelta
+
+    from tests.integration.loading.factory import DAY
+
+    depot, product = scenario.depot.id, scenario.products["SUPER"].id
+    await count(db, scenario, "SUPER", 50_000, hour=3)
+    later = DAY + timedelta(days=1)
+    assert await service.projected_movable(db, depot, product, at(12, day=later)) == Decimal(30_000)
+    await count(db, scenario, "SUPER", 50_000, hour=3, day=later)  # inventaire du lendemain
+    assert await service.projected_movable(db, depot, product, at(12, day=later)) == Decimal(50_000)
+
+
+async def test_RS_07_tournee_sans_chargement_au_depot_non_deduite(db, scenario):
+    """Une tournée de transbordement (RP-02) ne charge pas au dépôt : ses lignes décrivent du produit déjà à
+    bord, elles ne sont pas déduites du déplaçable."""
+    depot, product = scenario.depot.id, scenario.products["SUPER"].id
+    await count(db, scenario, "SUPER", 50_000, hour=3)
+    scenario.trip.loads_at_depot = False
+    await db.flush()
+    assert await service.projected_movable(db, depot, product, at(12)) == Decimal(50_000)
+
+
 async def test_RS_07_plan_non_publie_ignore(db, products):
     draft = await make_trip_scenario(db, products, plan_status=PlanStatus.DRAFT)
     product = products["SUPER"].id

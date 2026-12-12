@@ -63,6 +63,29 @@ export async function login(email: string, password: string): Promise<string> {
 }
 
 /** Crée les comptes de test absents (sans tentative de connexion : `/auth/login` est limité en débit). */
+/**
+ * Addendum V2 : le produit à bord persiste d'un jour à l'autre (RJ-03). Une passe précédente peut avoir laissé
+ * du produit dans un camion du jeu (panne, reliquat) : le dispatcher le remet en cuve avant le calcul, sinon
+ * le moteur en tirerait une tournée sans chargement au dépôt.
+ */
+export async function emptyTrucks(token: string, truckIds: string[], day: string): Promise<void> {
+  const at = `${day}T04:00:00Z`; // 05:00 à Douala, avant tout chargement du jour
+  const lines = await listAll<{ truck_id: string; origin_depot_id: string }>(
+    `/stock/on-board?at=${encodeURIComponent(at)}`,
+    token,
+  );
+  const done = new Set<string>();
+  for (const line of lines) {
+    if (!truckIds.includes(line.truck_id) || done.has(line.truck_id)) continue;
+    done.add(line.truck_id);
+    await call(`/trucks/${line.truck_id}/on-board/settle`, {
+      method: "POST",
+      token,
+      body: { outcome: "return", depot_id: line.origin_depot_id, occurred_at: at },
+    });
+  }
+}
+
 async function ensureUsers(admin: string): Promise<void> {
   const users = (await call<Paged<{ email: string }>>("/users?limit=200", { token: admin })).items;
   for (const role of Object.keys(ACCOUNTS) as RoleName[]) {
@@ -299,6 +322,7 @@ export async function seedPublishedPlan(requestedDay?: string): Promise<Seed> {
         depot_id: depot.id,
         product_id: product.id,
         available_l: available(depot),
+        occurred_at: `${day}T04:00:00Z`, // inventaire daté au jour simulé (addendum V2)
       })),
     );
   // Au calcul, seul le premier dépôt a du stock : toutes les tournées y chargent.
@@ -340,6 +364,11 @@ export async function seedPublishedPlan(requestedDay?: string): Promise<Seed> {
   if (drafts.length > 0)
     await call("/orders/confirm", { method: "POST", token: admin, body: { order_ids: drafts } });
 
+  await emptyTrucks(
+    admin,
+    trucks.filter((truck) => plates.includes(truck.plate)).map((truck) => truck.id),
+    day,
+  );
   const { task_id } = await call<{ task_id: string }>("/plans/compute", {
     method: "POST",
     token: admin,

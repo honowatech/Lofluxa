@@ -331,13 +331,9 @@ test("dispatcher : panne d'un camion à deux tournées → enchaînement → nou
 test("pénurie produit : déclarée par l'écran (supply), traitée par le dispatcher → résolue", async ({
   browser,
 }) => {
-  // Stock total du jour = déjà chargé + 4 000 L : les tournées de gasoil non chargées ne sont plus couvertes.
-  // Le « déjà chargé » compte aussi le chargement du camion tombé en panne : ce produit a quitté le dépôt,
-  // la tournée de remplacement recharge (question L10-26, valeur prudente).
-  const loaded = [broken, loadedTrip]
-    .filter((trip) => trip.depot_id === broken.depot_id)
-    .reduce((sum, trip) => sum + gasoil(trip), 0);
-  const stock = loaded + 4000;
+  // Addendum V2 : Supply saisit le stock déplaçable (RS-01), hors produit déjà chargé — 4 000 L : les tournées
+  // de gasoil pas encore chargées ne sont plus couvertes (RM-08 V2, RS-08).
+  const stock = 4000;
 
   // Supply voit le Journal et déclare ; l'assistant de réaffectation ne lui est pas proposé.
   const supply = await open(browser, ACCOUNTS.supply, `/journal?day=${day}`);
@@ -348,19 +344,20 @@ test("pénurie produit : déclarée par l'écran (supply), traitée par le dispa
   await form.getByRole("combobox", { name: "Produit" }).selectOption({ label: "Gasoil" });
   const field = form.getByRole("textbox", { name: "Nouveau stock disponible" });
 
-  // Refus expliqué : le stock total ne peut pas être inférieur à ce qui est déjà chargé.
-  await field.fill("1");
-  await form.getByRole("button", { name: "Déclarer" }).click();
-  await expect(form.getByRole("alert")).toContainText("Déclaration refusée");
-  await expect(form.getByRole("alert")).toContainText("Le stock saisi est le stock total du jour");
-
+  // Addendum V2 (RS-08) : une saisie inférieure au déjà chargé n'est plus refusée — elle ne porte que sur le
+  // déplaçable.
+  // Constat daté au jour simulé, juste après le dernier départ déjà fait : sans heure, il serait daté de
+  // l'heure réelle et précéderait l'inventaire du matin du jour simulé.
+  const lastDepart = Math.max(...[broken, loadedTrip].map((trip) => Date.parse(trip.planned_depart_at)));
+  const constat = new Date(lastDepart + 5 * 60_000 + 3600_000).toISOString().slice(11, 16); // Douala = UTC+1
+  await form.getByRole("textbox", { name: /Heure du constat/ }).fill(constat);
   await field.fill(String(stock));
   await form.getByRole("button", { name: "Déclarer" }).click();
   const overview = form.getByTestId("shortage-overview");
   await expect(overview).toContainText("GASOIL au dépôt");
   await expect(overview).toContainText("À traiter");
   await form.getByRole("button", { name: "Fermer" }).last().click();
-  const declared = supply.page.getByTestId("event-row").filter({ hasText: "Stock de GASOIL au dépôt" });
+  const declared = supply.page.getByTestId("event-row").filter({ hasText: "Stock déplaçable de GASOIL" });
   await expect(declared).toContainText("À traiter");
   // Supply consulte l'impact mais ne le traite pas.
   await expect(declared.getByRole("button", { name: "Voir l'impact" })).toBeVisible();
@@ -370,7 +367,7 @@ test("pénurie produit : déclarée par l'écran (supply), traitée par le dispa
   // Le dispatcher traite l'alerte depuis le journal.
   const { page } = dispatcher;
   await page.goto(`/journal?day=${day}`);
-  const alertRow = page.getByTestId("event-row").filter({ hasText: "Stock de GASOIL au dépôt" });
+  const alertRow = page.getByTestId("event-row").filter({ hasText: "Stock déplaçable de GASOIL" });
   await expect(alertRow).toContainText("À traiter");
   await shot(page, "l13-08-journal-evenements");
   await alertRow.getByRole("button", { name: "Traiter la pénurie" }).click();

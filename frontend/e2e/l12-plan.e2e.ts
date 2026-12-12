@@ -334,7 +334,12 @@ test("deux plans publiés le même jour, puis une version restée en brouillon a
   await api.call("PUT", `/availability/depot-stocks?day=${day}`, {
     items: stocks.items
       .filter((stock) => stock.depot_code.startsWith(TAG))
-      .map((stock) => ({ depot_id: stock.depot_id, product_id: stock.product_id, available_l: 90000 })),
+      .map((stock) => ({
+        depot_id: stock.depot_id,
+        product_id: stock.product_id,
+        available_l: 90000,
+        occurred_at: `${day}T04:00:00Z`, // inventaire daté au jour simulé (addendum V2)
+      })),
   });
   const { task_id } = await api.call<{ task_id: string }>("POST", "/plans/compute", { day });
   const secondId = await api.waitTask(task_id);
