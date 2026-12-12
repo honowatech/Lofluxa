@@ -682,6 +682,23 @@ describe("Plan de tournées — recalcul et versions", () => {
     expect(await screen.findByText("Plan recalculé", {}, { timeout: 4000 })).toBeInTheDocument();
     expect(screen.queryByTestId("recompute-progress")).not.toBeInTheDocument();
     expect(writes(state)[0].path).toBe("/plans/plan-1/recompute");
+    expect(writes(state)[0].body).toBeNull(); // priorité d'écoulement du produit à bord : défaut serveur
+  });
+
+  it("RJ-03 / V2I-1 : recalcul sans priorité d'écoulement du produit à bord", async () => {
+    loginAs("dispatcher");
+    const state = setup([makePlan()]);
+    const { user } = renderApp(URL);
+    await user.click(await screen.findByRole("button", { name: "Recalculer en conservant" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Recalculer en conservant ?" });
+    const option = within(dialog).getByRole("checkbox", {
+      name: "Écouler en priorité le produit resté à bord",
+    });
+    expect(option).toBeChecked();
+    await user.click(option);
+    await user.click(within(dialog).getByRole("button", { name: "Recalculer" }));
+    await waitFor(() => expect(writes(state)[0]?.path).toBe("/plans/plan-1/recompute"));
+    expect(writes(state)[0].body).toEqual({ params: { objective_on_board_left_penalty_km_per_m3: 0 } });
   });
 
   it("recalcul en échec : message lisible de la tâche", async () => {

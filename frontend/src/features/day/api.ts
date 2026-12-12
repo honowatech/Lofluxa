@@ -126,8 +126,12 @@ export function useComputePlan(day: string) {
     gcTime: 0,
   });
 
-  const start = useMutation<TaskAccepted, ApiError, void>({
-    mutationFn: () => api<TaskAccepted>("/plans/compute", { method: "POST", body: { day } }),
+  const start = useMutation<TaskAccepted, ApiError, { params?: Record<string, number> } | void>({
+    mutationFn: (options) =>
+      api<TaskAccepted>("/plans/compute", {
+        method: "POST",
+        body: options?.params ? { day, params: options.params } : { day },
+      }),
     onSuccess: (accepted) => {
       const entry = { taskId: accepted.task_id, startedAt: Date.now() };
       writeTracked(day, entry);

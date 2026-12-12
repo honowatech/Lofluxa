@@ -280,6 +280,9 @@ export const planTexts = {
         : `${locked} ${plural(locked, "tournée verrouillée sera conservée", "tournées verrouillées seront conservées")} telle${locked > 1 ? "s" : ""} quelle${locked > 1 ? "s" : ""} (RM-17) ; les ${free} autres seront recalculées.`,
     confirmPublished: "Le plan étant publié, le recalcul produira une nouvelle version brouillon.",
     confirm: "Recalculer",
+    onBoardPriority: "Écouler en priorité le produit resté à bord",
+    onBoardPriorityHint:
+      "Décochez pour que le moteur choisisse au seul coût (produit gardé à bord pour une raison logistique).",
     running: "Recalcul en cours",
     progress: (percent: number) => `${percent} %`,
     waiting: "En attente du moteur de calcul…",

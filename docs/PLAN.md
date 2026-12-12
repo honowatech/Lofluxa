@@ -394,8 +394,12 @@ branche principale n'a pas bougé (fusion sur décision du responsable).
 
 ### Décisions attendues du responsable
 
-Nouvelles questions : `docs/questions/v2-integration.md`, de V2I-1 à V2I-7. La plus structurante est
-V2I-1 : faut-il donner priorité à l'écoulement du produit à bord ?
+Nouvelles questions : `docs/questions/v2-integration.md`, de V2I-1 à V2I-7.
+
+**V2I-1 tranché le 12/12/2026 :** le produit à bord est écoulé en priorité, sans obligation. C'est une
+pénalité du moteur par m³ laissé à bord (`objective_on_board_left_penalty_km_per_m3`, 30 km/m³ ; 0 = sans
+priorité). Le responsable peut lever la priorité à chaque calcul ou recalcul, ou modifier le plan à la main.
+Vérifié : le jour 4 du scénario des pannes, le camion livre son produit par une tournée sans chargement.
 
 Toujours ouverts : les questions des lots V1 à V6 (`docs/questions/v*.md`) non tranchées ici, M17, L15-25
 et les décisions du 28/11.

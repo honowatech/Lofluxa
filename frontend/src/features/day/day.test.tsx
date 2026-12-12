@@ -293,6 +293,26 @@ describe("Journée — calcul du plan", () => {
     expect(JSON.parse(window.localStorage.getItem(COMPUTE_STORAGE_KEY) ?? "{}")[MOCK_DAY]).toBeUndefined();
   });
 
+  it("RJ-03 / V2I-1 : le responsable peut lever la priorité d'écoulement du produit à bord", async () => {
+    const { state } = setup({
+      taskScript: [{ state: "running", progress: 45, message: "Construction des tournées" }],
+    });
+    loginAs("dispatcher");
+    const { user } = renderApp(ROUTE);
+    const option = await screen.findByRole("checkbox", {
+      name: "Écouler en priorité le produit resté à bord",
+    });
+    expect(option).toBeChecked();
+    await user.click(option);
+    expect(option).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Calculer le plan" }));
+    await waitFor(() =>
+      expect(state.computeCalls).toEqual([
+        { day: MOCK_DAY, params: { objective_on_board_left_penalty_km_per_m3: 0 } },
+      ]),
+    );
+  });
+
   it("reprend le suivi d'un calcul en cours après un rafraîchissement de la page", async () => {
     const { state } = setup({
       taskScript: [{ state: "running", progress: 70, message: "Amélioration des tournées" }],

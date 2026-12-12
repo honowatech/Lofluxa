@@ -29,11 +29,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { OnBoardPriorityOption } from "@/components/OnBoardPriorityOption";
 import { fr } from "@/i18n/fr";
 import { usePublishAlerts, type AppAlert } from "@/lib/alerts";
 import { ApiError, isApiError } from "@/lib/api";
 import { useCan, useCanSee } from "@/lib/auth";
 import { formatDate, formatLocalTime } from "@/lib/format";
+import { onBoardPriorityParams } from "@/lib/onBoardPriority";
 import type { Violation } from "@/lib/types";
 import { useDay, withDay } from "@/lib/useDay";
 
@@ -269,18 +271,28 @@ function PlanScreen({
 
   const onRecompute = async () => {
     const locked = plan.trips.filter((trip) => trip.locked).length;
+    let onBoardPriority = true; // RJ-03 / V2I-1 : le responsable peut lever la priorité pour ce recalcul
     const accepted = await confirm({
       title: t.recompute.confirmTitle,
       description: (
         <>
           {t.recompute.confirmBody(locked, plan.trips.length - locked)}
           {plan.status === "published" && <span className="mt-1 block">{t.recompute.confirmPublished}</span>}
+          <div className="mt-3">
+            <OnBoardPriorityOption
+              label={t.recompute.onBoardPriority}
+              hint={t.recompute.onBoardPriorityHint}
+              onChange={(value) => {
+                onBoardPriority = value;
+              }}
+            />
+          </div>
         </>
       ),
       confirmLabel: t.recompute.confirm,
       destructive: locked === 0,
     });
-    if (accepted) await recompute.start();
+    if (accepted) await recompute.start(onBoardPriorityParams(onBoardPriority));
   };
 
   const progress = recompute.task?.progress ?? 0;

@@ -726,9 +726,10 @@ cd backend && uv run python ../scripts/demo/run_days.py --base-url http://localh
   à replanifier.
 - **Jour 3** : panne avec **rechargement au dépôt** (RP-01) ; le soir, le produit resté dans le camion en
   panne est **gardé à bord** pour la nuit (RS-11).
-- **Jour 4** : le produit gardé est une donnée du moteur (RJ-03), qui peut le livrer sans y être obligé.
-  Dans ce relevé, la demande est servie par trois autres camions et le produit reste à bord (question
-  V2I-1).
+- **Jour 4** : le produit gardé est une donnée du moteur (RJ-03), qui l'écoule **en priorité** (décision
+  V2I-1) : le camion le livre par une tournée sans chargement au dépôt. La priorité n'est pas une
+  obligation : décocher « Écouler en priorité le produit resté à bord » au calcul (écran Journée ou
+  « Recalculer en conservant ») rend le choix au seul coût.
 
 Chaque jour : RS-06 respecté après la préparation, le matin, la publication, l'exécution et le soir.
 

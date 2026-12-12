@@ -59,6 +59,9 @@ export const dayTexts = {
     button: "Calculer le plan",
     again: "Recalculer un nouveau plan",
     starting: "Lancement…",
+    onBoardPriority: "Écouler en priorité le produit resté à bord",
+    onBoardPriorityHint:
+      "Le moteur fait d'abord livrer le produit déjà chargé dans les camions (RJ-03). Décochez pour qu'il choisisse au seul coût, par exemple pour garder ce produit à bord pour une raison logistique.",
     hint: (n: number) =>
       n === 0
         ? "Aucune commande confirmée : confirmez des commandes avant de calculer."

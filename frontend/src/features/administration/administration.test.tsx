@@ -136,7 +136,7 @@ describe("Administration — paramètres", () => {
     );
     expect(keys.sort()).toEqual(Object.keys(SETTINGS_DEFAULTS).sort());
     expect(Object.keys(SETTINGS_PRESENTATION).sort()).toEqual(Object.keys(SETTINGS_DEFAULTS).sort());
-    expect(keys).toHaveLength(23);
+    expect(keys).toHaveLength(24);
 
     const tolerance = document.querySelector('[data-setting="window_tolerance_min"]') as HTMLElement;
     expect(within(tolerance).getByRole("textbox")).toHaveValue("20");

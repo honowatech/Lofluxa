@@ -3,6 +3,7 @@ import { ArrowRight, Calculator, CircleAlert, CircleCheck, TriangleAlert, X } fr
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { OnBoardPriorityOption } from "@/components/OnBoardPriorityOption";
 import { Notice } from "@/components/PageHeader";
 import { Spinner } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
 import { fr } from "@/i18n/fr";
 import { EMPTY, formatDateTime, formatSeconds } from "@/lib/format";
+import { onBoardPriorityParams } from "@/lib/onBoardPriority";
 import { withDay } from "@/lib/useDay";
 
 import { computeTiming, useComputePlan, type PlanSummary } from "./api";
@@ -107,18 +109,31 @@ export function ComputePanel({
   const pending = running && (task === undefined || task.state === "pending");
   const stale = useStale(tracked?.startedAt, pending);
   const startError = start.error;
+  const [onBoardPriority, setOnBoardPriority] = useState(true);
 
   return (
     <Card title={t.title} testId="compute-panel">
       {canCompute && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Button onClick={() => start.mutate()} disabled={running || start.isPending}>
+          <Button
+            onClick={() => start.mutate({ params: onBoardPriorityParams(onBoardPriority) })}
+            disabled={running || start.isPending}
+          >
             {running || start.isPending ? <Spinner className="text-primary-foreground" /> : <Calculator />}
             {start.isPending ? t.starting : lastPlan && !running ? t.again : t.button}
           </Button>
           {confirmedCount !== undefined && !running && (
             <p className="min-w-0 flex-1 text-xs text-muted-foreground">{t.hint(confirmedCount)}</p>
           )}
+          <div className="basis-full">
+            <OnBoardPriorityOption
+              label={t.onBoardPriority}
+              hint={t.onBoardPriorityHint}
+              checked={onBoardPriority}
+              disabled={running || start.isPending}
+              onChange={setOnBoardPriority}
+            />
+          </div>
         </div>
       )}
 

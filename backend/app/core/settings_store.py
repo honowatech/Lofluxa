@@ -38,6 +38,11 @@ DEFAULTS: dict[str, tuple[Any, str]] = {
     "objective_vehicle_fixed_cost_km": (40.0, "Objectif : coût fixe par véhicule utilisé (km équivalents)"),
     "objective_unserved_penalty_normal_km": (500.0, "Objectif : pénalité commande normale non servie (km)"),
     "objective_unserved_penalty_urgent_km": (5000.0, "Objectif : pénalité commande urgente non servie (km)"),
+    "objective_on_board_left_penalty_km_per_m3": (
+        30.0,
+        "Objectif : pénalité par m³ de produit laissé à bord d'un camion en début de journée (km par m³ ; "
+        "0 = pas de priorité d'écoulement) — RJ-03",
+    ),
     "solver_time_limit_s": (45, "Limite de temps du solveur (secondes)"),
     "solver_no_improvement_s": (10, "Arrêt anticipé du solveur sans amélioration (secondes)"),
     "solver_no_improvement_solutions": (

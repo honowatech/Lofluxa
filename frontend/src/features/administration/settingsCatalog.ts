@@ -27,6 +27,7 @@ export const SETTINGS_PRESENTATION: Record<string, { group: SettingGroup; unit?:
   objective_vehicle_fixed_cost_km: { group: "objective", unit: "km" },
   objective_unserved_penalty_normal_km: { group: "objective", unit: "km" },
   objective_unserved_penalty_urgent_km: { group: "objective", unit: "km" },
+  objective_on_board_left_penalty_km_per_m3: { group: "objective", unit: "km/m³" },
   solver_time_limit_s: { group: "solver", unit: "s" },
   solver_no_improvement_s: { group: "solver", unit: "s" },
   solver_seed: { group: "solver" },

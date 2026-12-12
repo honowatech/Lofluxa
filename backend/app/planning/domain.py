@@ -55,6 +55,8 @@ class Params:
     objective_vehicle_fixed_cost_km: float = 40.0
     objective_unserved_penalty_normal_km: float = 500.0
     objective_unserved_penalty_urgent_km: float = 5000.0
+    # RJ-03 / V2I-1 : priorité (souple) à l'écoulement du produit à bord ; 0 = aucune priorité.
+    objective_on_board_left_penalty_km_per_m3: float = 30.0
     # Solveur
     solver_time_limit_s: int = 45
     solver_no_improvement_s: int = 10

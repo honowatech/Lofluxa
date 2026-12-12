@@ -104,8 +104,11 @@ export const sendEdit = (planId: string, op: EditOp): Promise<Plan> => {
   return api<Plan>(path, { method: "POST", body });
 };
 export const publishPlan = (planId: string) => api<Plan>(`/plans/${planId}/publish`, { method: "POST" });
-export const recomputePlan = (planId: string) =>
-  api<TaskAccepted>(`/plans/${planId}/recompute`, { method: "POST" });
+export const recomputePlan = (planId: string, params?: Record<string, number>) =>
+  api<TaskAccepted>(`/plans/${planId}/recompute`, {
+    method: "POST",
+    ...(params ? { body: { params } } : {}),
+  });
 export const getTask = (taskId: string, signal?: AbortSignal) =>
   api<TaskStatus>(`/tasks/${taskId}`, { signal });
 export const restoreVersion = (planId: string, version: number) =>

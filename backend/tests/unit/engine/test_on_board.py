@@ -239,3 +239,50 @@ def test_V3_8_tournee_figee_deja_chargee_pas_deduite_deux_fois():
             locked_trips=[locked(loaded)],
         )
         assert build_context(problem, matrix).stock_left("DEP", "GASOIL") == expected
+
+
+def _priority_case(penalty_km_per_m3: float):
+    """T1 a 5 000 L de gasoil à bord mais a passé la nuit loin ; T2, vide, est au dépôt, tout près de S1."""
+    from dataclasses import replace
+
+    from .helpers import FAST
+
+    return make_problem(
+        stations=NEAR,
+        orders=[order("O1", "S1", 4000, "GASOIL")],
+        trucks=[truck("T1"), truck("T2")],
+        stocks={("DEP", "GASOIL"): 50_000.0},
+        on_board={"T1": [_on_board("T1", 1, "GASOIL", 5000)]},
+        truck_positions={"T1": (4.16, 9.60)},
+        params=replace(FAST, objective_on_board_left_penalty_km_per_m3=penalty_km_per_m3),
+    )
+
+
+def test_RJ_03_V2I_1_produit_a_bord_ecoule_en_priorite():
+    problem, matrix = _priority_case(problem_default_penalty())
+    result = _solve(problem, matrix)
+
+    (trip,) = result.trips
+    assert served_ids(result) == {"O1"}
+    # Priorité d'écoulement : le camion chargé livre, bien que plus loin ; rien n'est chargé au dépôt.
+    assert trip.truck_id == "T1" and trip.loads_at_depot is False and trip.loads == []
+
+
+def test_RJ_03_V2I_1_priorite_desactivable_par_le_responsable():
+    # Pénalité à 0 (paramètre ou surcharge du calcul) : le moteur choisit au seul coût.
+    problem, matrix = _priority_case(0.0)
+    result = _solve(problem, matrix)
+
+    (trip,) = result.trips
+    assert served_ids(result) == {"O1"}
+    assert trip.truck_id == "T2" and trip.loads_at_depot is True
+
+
+def problem_default_penalty() -> float:
+    from app.core.settings_store import DEFAULTS
+    from app.planning.domain import Params
+
+    assert Params().objective_on_board_left_penalty_km_per_m3 == DEFAULTS[
+        "objective_on_board_left_penalty_km_per_m3"
+    ][0]
+    return Params().objective_on_board_left_penalty_km_per_m3

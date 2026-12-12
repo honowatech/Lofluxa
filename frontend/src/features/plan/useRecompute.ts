@@ -35,7 +35,7 @@ function recall(planId: string): string | null {
 export interface Recompute {
   running: boolean;
   task: TaskStatus | undefined;
-  start: () => Promise<void>;
+  start: (params?: Record<string, number>) => Promise<void>;
   /** Cesse de suivre la tâche (elle continue côté serveur). */
   stop: () => void;
 }
@@ -82,16 +82,19 @@ export function useRecompute(plan: Plan | null, openPlan: (planId: string) => vo
     }
   }, [client, openPlan, planId, stop, task, taskId]);
 
-  const start = useCallback(async () => {
-    if (!planId) return;
-    try {
-      const accepted = await recomputePlan(planId);
-      remember(planId, accepted.task_id);
-      setTaskId(accepted.task_id);
-    } catch (error) {
-      notify.apiError(error, t.recompute.startFailed);
-    }
-  }, [planId]);
+  const start = useCallback(
+    async (params?: Record<string, number>) => {
+      if (!planId) return;
+      try {
+        const accepted = await recomputePlan(planId, params);
+        remember(planId, accepted.task_id);
+        setTaskId(accepted.task_id);
+      } catch (error) {
+        notify.apiError(error, t.recompute.startFailed);
+      }
+    },
+    [planId],
+  );
 
   return { running: !!taskId, task, start, stop };
 }

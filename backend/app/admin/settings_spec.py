@@ -54,6 +54,7 @@ SPECS: dict[str, SettingSpec] = {
     "objective_vehicle_fixed_cost_km": SettingSpec(FLOAT, 0, 100_000),
     "objective_unserved_penalty_normal_km": SettingSpec(FLOAT, 0, 10_000_000),
     "objective_unserved_penalty_urgent_km": SettingSpec(FLOAT, 0, 10_000_000),
+    "objective_on_board_left_penalty_km_per_m3": SettingSpec(FLOAT, 0, 100_000),
     "solver_time_limit_s": SettingSpec(INT, 1, 600),
     "solver_no_improvement_s": SettingSpec(INT, 1, 600),
     "solver_seed": SettingSpec(INT, 0, 2_147_483_647),

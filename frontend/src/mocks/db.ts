@@ -63,6 +63,10 @@ export const SETTINGS_DEFAULTS: Record<string, [SettingValue, string]> = {
   objective_vehicle_fixed_cost_km: [40.0, "Objectif : coût fixe par véhicule utilisé (km équivalents)"],
   objective_unserved_penalty_normal_km: [500.0, "Objectif : pénalité commande normale non servie (km)"],
   objective_unserved_penalty_urgent_km: [5000.0, "Objectif : pénalité commande urgente non servie (km)"],
+  objective_on_board_left_penalty_km_per_m3: [
+    30.0,
+    "Objectif : pénalité par m³ de produit laissé à bord d'un camion en début de journée (km par m³ ; 0 = pas de priorité d'écoulement) — RJ-03",
+  ],
   solver_time_limit_s: [45, "Limite de temps du solveur (secondes)"],
   solver_no_improvement_s: [10, "Arrêt anticipé du solveur sans amélioration (secondes)"],
   solver_seed: [42, "Graine du solveur (reproductibilité)"],
@@ -93,6 +97,7 @@ export const SETTINGS_SPECS: Record<
   objective_vehicle_fixed_cost_km: { type: "float", min: 0, max: 100000 },
   objective_unserved_penalty_normal_km: { type: "float", min: 0, max: 10000000 },
   objective_unserved_penalty_urgent_km: { type: "float", min: 0, max: 10000000 },
+  objective_on_board_left_penalty_km_per_m3: { type: "float", min: 0, max: 100000 },
   solver_time_limit_s: { type: "int", min: 1, max: 600 },
   solver_no_improvement_s: { type: "int", min: 1, max: 600 },
   solver_seed: { type: "int", min: 0, max: 2147483647 },

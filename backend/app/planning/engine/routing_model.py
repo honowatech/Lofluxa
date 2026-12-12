@@ -29,6 +29,9 @@ FIRST_SOLUTION_FAILURES_BASE = 2_000
 FIRST_SOLUTION_FAILURES_PER_NODE = 100
 # Le solveur interroge sa limite très souvent : on ne regarde l'horloge qu'une fois sur N.
 LIMIT_CHECK_PERIOD = 64
+# Écoulement du produit à bord (RJ-03, V2I-1) : nombre de « jetons » par camion, dépôt et produit à bord.
+# Granularité technique de la pénalité (le volume à bord est découpé en parts égales), pas une règle métier.
+ON_BOARD_TOKENS_PER_PRODUCT = 5
 
 _STATUS_NAMES = {
     0: "ROUTING_NOT_SOLVED",
@@ -55,6 +58,43 @@ class VehicleSlot:
     @property
     def carried_volumes(self) -> dict[str, float]:
         return dict(self.carried)
+
+
+@dataclass(frozen=True, slots=True)
+class OnBoardToken:
+    """Part du produit à bord d'un camion (RJ-03, V2I-1) : nœud fictif au dépôt, visitable seulement par
+    les véhicules du camion qui portent ce produit, et seulement si la tournée en livre au moins autant.
+    Une part non visitée coûte sa pénalité : le produit laissé à bord est pénalisé, jamais interdit."""
+
+    truck_id: str
+    depot_id: str
+    product_id: str
+    litres: int
+    penalty: int
+
+
+def on_board_tokens(ctx: Context, slots: list[VehicleSlot], products: set[str]) -> list[OnBoardToken]:
+    """Jetons d'écoulement du produit à bord ; aucun si la pénalité vaut 0 (le responsable a levé la
+    priorité) ou si aucune commande ne demande ce produit."""
+    per_l = objective.on_board_left_penalty_per_l(ctx.params)
+    if per_l <= 0:
+        return []
+    tokens: list[OnBoardToken] = []
+    seen: set[tuple[str, str]] = set()
+    for slot in slots:
+        key = (slot.truck.id, slot.depot.id)
+        if not slot.carried or key in seen:
+            continue
+        seen.add(key)
+        for product_id, volume in slot.carried:
+            litres = int(math.floor(volume + 1e-9))
+            if product_id not in products or litres <= 0:
+                continue
+            count = min(ON_BOARD_TOKENS_PER_PRODUCT, litres)
+            for k in range(count):
+                part = litres // count + (1 if k < litres % count else 0)
+                tokens.append(OnBoardToken(slot.truck.id, slot.depot.id, product_id, part, part * per_l))
+    return tokens
 
 
 @dataclass(slots=True)
@@ -212,8 +252,15 @@ class _Model:
         self.n_depots = len(depots)
         depot_index = {d.id: i for i, d in enumerate(depots)}
         n_orders = len(candidates)
-        size = self.n_depots + n_orders
-        place = [d.id for d in depots] + [c.order.station_id for c in candidates]
+        products_set = {c.order.product_id for c in candidates}
+        self.tokens = on_board_tokens(ctx, slots, products_set)
+        n_tokens = len(self.tokens)
+        size = self.n_depots + n_orders + n_tokens
+        place = (
+            [d.id for d in depots]
+            + [c.order.station_id for c in candidates]
+            + [token.depot_id for token in self.tokens]
+        )
 
         starts = [depot_index[s.depot.id] for s in slots]
         self.manager = pywrapcp.RoutingIndexManager(size, len(slots), starts, starts)
@@ -224,7 +271,8 @@ class _Model:
 
         # ------------------------------------------------------------------ matrices
         nd = self.n_depots
-        unload = [0] * nd + [ctx.unload_s(c.order.station_id) for c in candidates]
+        unload = [0] * nd + [ctx.unload_s(c.order.station_id) for c in candidates] + [0] * n_tokens
+        first_token = nd + n_orders
         wait_load = [ctx.wait_load_s(d.id) for d in depots]
         cost_m = [[0] * size for _ in range(size)]
         time_m = [[0] * size for _ in range(size)]
@@ -237,7 +285,11 @@ class _Model:
                 cost_m[a][b] = objective.arc_cost(matrix.distance(place[a], place[b]), params)
                 if a < nd:
                     service = 0
-                elif b >= nd and _mergeable(candidates[a - nd], candidates[b - nd]):
+                elif (
+                    first_token > a
+                    and nd <= b < first_token
+                    and _mergeable(candidates[a - nd], candidates[b - nd])
+                ):
                     service = 0  # même arrêt : un seul dépotage, compté en quittant la station
                 else:
                     service = unload[a]
@@ -284,15 +336,17 @@ class _Model:
         liters = [int(math.ceil(c.volume_l - 1e-9)) for c in candidates]
         self.volume_dims = {}
         for product_id in products:
-            demand = [0] * nd + [
-                liters[i] if c.order.product_id == product_id else 0 for i, c in enumerate(candidates)
-            ]
+            demand = (
+                [0] * nd
+                + [liters[i] if c.order.product_id == product_id else 0 for i, c in enumerate(candidates)]
+                + [0] * n_tokens
+            )
             callback = routing.RegisterUnaryTransitVector(demand)
             capacities = [int(math.floor(slot_capacity_l(ctx, s, product_id) + 1e-9)) for s in slots]
             name = f"volume_{product_id}"
             routing.AddDimensionWithVehicleCapacity(callback, 0, capacities, True, name)
             self.volume_dims[product_id] = routing.GetDimensionOrDie(name)
-        callback = routing.RegisterUnaryTransitVector([0] * nd + liters)
+        callback = routing.RegisterUnaryTransitVector([0] * nd + liters + [0] * n_tokens)
         capacities = [int(math.floor(slot_capacity_l(ctx, s, None) + 1e-9)) for s in slots]
         routing.AddDimensionWithVehicleCapacity(callback, 0, capacities, True, "volume_total")
 
@@ -373,6 +427,32 @@ class _Model:
         for v in finalize_order:
             routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(v)))
             routing.AddVariableMaximizedByFinalizer(time_dim.CumulVar(routing.Start(v)))
+
+        # ------------------------------------------------------------------ écoulement du produit à bord
+        # RJ-03 / V2I-1 : priorité souple. Chaque jeton (part du produit à bord) n'est visitable que par
+        # un véhicule du camion qui porte ce produit, et seulement si ce véhicule en livre au moins autant
+        # (dimension « à bord » : livraisons +, jetons −, jamais négative ; les jetons, au dépôt, se
+        # placent en fin de tournée). Un jeton non visité coûte sa pénalité : livrer le produit à bord,
+        # en tournée sans chargement ou en chargement complémentaire, est encouragé, jamais imposé.
+        for product_id in sorted({token.product_id for token in self.tokens}):
+            transit = (
+                [0] * nd
+                + [liters[i] if c.order.product_id == product_id else 0 for i, c in enumerate(candidates)]
+                + [-token.litres if token.product_id == product_id else 0 for token in self.tokens]
+            )
+            callback = routing.RegisterUnaryTransitVector(transit)
+            routing.AddDimension(callback, 0, sum(liters) + 1, True, f"on_board_{product_id}")
+        for t, token in enumerate(self.tokens):
+            index = manager.NodeToIndex(first_token + t)
+            allowed = [
+                v
+                for v, slot in enumerate(slots)
+                if slot.truck.id == token.truck_id
+                and slot.depot.id == token.depot_id
+                and token.product_id in slot.carried_volumes
+            ]
+            routing.VehicleVar(index).SetValues([-1, *allowed])
+            routing.AddDisjunction([index], token.penalty)
 
         # ------------------------------------------------------------------ stocks dépôt (RM-08)
         for depot in depots:
@@ -514,7 +594,9 @@ class _Model:
             order_ids = []
             index = assignment.Value(routing.NextVar(routing.Start(v)))
             while not routing.IsEnd(index):
-                order_ids.append(self.candidates[manager.IndexToNode(index) - nd].order.id)
+                node = manager.IndexToNode(index) - nd
+                if node < n_nodes:  # au-delà : jeton d'écoulement du produit à bord, sans arrêt réel
+                    order_ids.append(self.candidates[node].order.id)
                 index = assignment.Value(routing.NextVar(index))
             if order_ids:
                 routes.append(Route(slot.truck.id, slot.depot.id, slot.rank, order_ids))

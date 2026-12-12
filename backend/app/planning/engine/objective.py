@@ -3,6 +3,7 @@
     objectif = distance totale × poids
              + nombre de véhicules (tournées) utilisés × coût fixe
              + pénalités des commandes non servies (normale / urgente)
+             + pénalité du produit laissé à bord en début de journée (RJ-03, priorité souple V2I-1)
 
 Tout est exprimé en « kilomètres équivalents » dans les paramètres ; le solveur travaille en
 entiers, l'unité interne est le mètre équivalent. Aucune pondération n'est en dur : tout vient
@@ -37,6 +38,13 @@ def unserved_penalty(order: OrderD, params: Params) -> int:
         else params.objective_unserved_penalty_normal_km
     )
     return int(round(km * METERS_PER_KM))
+
+
+def on_board_left_penalty_per_l(params: Params) -> int:
+    """Pénalité d'un litre de produit à bord que la première tournée du camion ne livre pas, en mètres
+    équivalents (km par m³ = m par litre). 0 : pas de priorité d'écoulement. Ce n'est jamais une
+    obligation : le responsable peut garder le produit à bord, le rendre en cuve ou modifier le plan."""
+    return max(0, int(round(params.objective_on_board_left_penalty_km_per_m3)))
 
 
 def objective_km(trips: Iterable[TripD], unserved_orders: Iterable[OrderD], params: Params) -> float:
