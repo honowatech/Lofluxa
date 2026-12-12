@@ -287,9 +287,17 @@ async function put<T>(path: string, token: string, rows: T[], items: (row: T) =>
   }
 }
 
-/** Jour sans aucun plan, loin dans le futur (hors dimanche : dépôt fermé) : chaque exécution a le sien. */
-async function freeDay(admin: string): Promise<string> {
+/**
+ * Jour sans aucun plan, loin dans le futur (hors dimanche : dépôt fermé) : chaque exécution a le sien.
+ * Il suit `after` : une panne d'une passe précédente, sans fin connue, chevaucherait toute panne déclarée
+ * un jour antérieur (refus `period_overlap`).
+ */
+async function freeDay(admin: string, after?: string): Promise<string> {
   const date = new Date(Date.UTC(2030, 0, 1) + (Math.floor(Date.now() / 1000) % 5000) * 86_400_000);
+  if (after && date.toISOString().slice(0, 10) <= after) {
+    date.setTime(Date.parse(`${after}T00:00:00Z`));
+    date.setUTCDate(date.getUTCDate() + 1);
+  }
   for (;;) {
     const day = date.toISOString().slice(0, 10);
     if (date.getUTCDay() !== 0) {
@@ -300,10 +308,72 @@ async function freeDay(admin: string): Promise<string> {
   }
 }
 
+interface Period {
+  id: string;
+  starts_at: string;
+  ends_at: string | null;
+}
+
+/** Indisponibilités des camions et chauffeurs du jeu (celles des passes précédentes comprises). */
+async function fleetPeriods(admin: string): Promise<Period[]> {
+  const plates = TRUCKS.map(([plate]) => plate);
+  const trucks = await listAll<{ id: string; plate: string }>("/trucks", admin);
+  const periods: Period[] = [];
+  for (const truck of trucks.filter((item) => plates.includes(item.plate))) {
+    periods.push(...(await listAll<Period>(`/availability/periods?resource=truck&id=${truck.id}`, admin)));
+  }
+  const drivers = await listAll<{ id: string; license_no: string | null }>("/drivers", admin);
+  for (const driver of drivers.filter((item) => item.license_no?.startsWith("L13-"))) {
+    periods.push(...(await listAll<Period>(`/availability/periods?resource=driver&id=${driver.id}`, admin)));
+  }
+  return periods;
+}
+
+/** Jour (UTC) du dernier mouvement de stock de chaque camion du jeu qui en a un. */
+async function lastMovementDays(admin: string): Promise<string[]> {
+  const plates = TRUCKS.map(([plate]) => plate);
+  const trucks = await listAll<{ id: string; plate: string }>("/trucks", admin);
+  const days: string[] = [];
+  for (const truck of trucks.filter((item) => plates.includes(item.plate))) {
+    const page = await call<Paged<{ occurred_at: string }>>(`/stock/movements?truck_id=${truck.id}&limit=1`, {
+      token: admin,
+    });
+    if (page.items[0]) days.push(page.items[0].occurred_at.slice(0, 10));
+  }
+  return days;
+}
+
+/**
+ * Les pannes laissées sans fin par une passe précédente (la réparation n'est pas jouée) rendraient le camion
+ * indisponible le jour d'essai : elles sont closes avant le début de ce jour.
+ */
+async function closeOpenPeriods(admin: string, periods: Period[], day: string): Promise<void> {
+  const before = `${day}T04:00:00Z`;
+  for (const period of periods) {
+    if (period.ends_at !== null || Date.parse(period.starts_at) >= Date.parse(before)) continue;
+    await call(`/availability/periods/${period.id}`, {
+      method: "PATCH",
+      token: admin,
+      body: { ends_at: before },
+    });
+  }
+}
+
 /** Sans `requestedDay`, un jour encore vierge est choisi (voir `Seed.day`). */
 export async function seedPublishedPlan(requestedDay?: string): Promise<Seed> {
   const admin = await login(ADMIN.email, ADMIN.password);
-  const day = requestedDay ?? (await freeDay(admin));
+  const periods = await fleetPeriods(admin);
+  // Jours strictement croissants d'une passe à l'autre : le produit à bord et les pannes persistent d'un jour
+  // au suivant (addendum V2) ; un jour antérieur au dernier mouvement de stock d'un camion du jeu
+  // contredirait son grand livre. (Les permis des chauffeurs du jeu expirent fin 2045.)
+  const latest = [
+    ...(await lastMovementDays(admin)),
+    ...periods.map((period) => period.starts_at.slice(0, 10)),
+  ]
+    .sort()
+    .at(-1);
+  const day = requestedDay ?? (await freeDay(admin, latest));
+  await closeOpenPeriods(admin, periods, day);
   await ensureUsers(admin);
 
   // Le script ne s'appuie que sur SES ressources (préfixe L13) : sur une base partagée avec d'autres lots,
