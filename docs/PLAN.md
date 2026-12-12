@@ -346,7 +346,7 @@ avec RS-06 à chaque étape, deux passes des parcours de navigateur, mise à jou
 
 ## 12. Intégration V2 du 11/12/2026 (branche `claude/tourneo-v2-integration`)
 
-Les six lots fusionnés dans l'ordre V1 → V3 → V2 → V4 → V5 → V6 sur `claude/tourneo-v2-stock-temps`. La
+Les six lots fusionnés dans l’ordre V1 → V3 → V2 → V4 → V5 → V6 sur cette branche. La
 branche principale n'a pas bougé (fusion sur décision du responsable).
 
 ### État vérifié (12/12/2026)
